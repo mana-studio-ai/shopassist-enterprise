@@ -5,7 +5,9 @@ terraform {
   required_providers { azurerm = { source = "hashicorp/azurerm", version = "~> 4.50" } }
   backend "azurerm" { key = "envs/observability/terraform.tfstate" }
 }
-provider "azurerm" { features {} }
+provider "azurerm" {
+  features {}
+}
 variable "location" {
   type    = string
   default = "swedencentral"
