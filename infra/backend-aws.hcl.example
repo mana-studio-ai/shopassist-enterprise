@@ -1,0 +1,2 @@
+bucket = "shopassist-tfstate-XXXXXX"
+region = "eu-central-1"

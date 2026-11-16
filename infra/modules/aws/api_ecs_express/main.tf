@@ -1,0 +1,81 @@
+# API sur ECS Express Mode (module 4.9) : service Fargate + ALB HTTPS + autoscaling créés par Express Mode.
+# Ressource du provider aws pour Express Mode : nom et arguments vérifiés par le job infra-check.
+terraform {
+  required_providers { aws = { source = "hashicorp/aws", version = "~> 6.51" } }
+}
+variable "name" { type = string }
+variable "image" { type = string }
+variable "environment" { type = map(string) }
+variable "tags" {
+  type    = map(string)
+  default = {}
+}
+
+data "aws_iam_policy_document" "ecs_tasks" {
+  statement {
+    actions = ["sts:AssumeRole"]
+    principals {
+      type        = "Service"
+      identifiers = ["ecs-tasks.amazonaws.com"]
+    }
+  }
+}
+data "aws_iam_policy_document" "ecs_infra" {
+  statement {
+    actions = ["sts:AssumeRole"]
+    principals {
+      type        = "Service"
+      identifiers = ["ecs.amazonaws.com"]
+    }
+  }
+}
+resource "aws_iam_role" "execution" {
+  name               = "${var.name}-api-execution"
+  assume_role_policy = data.aws_iam_policy_document.ecs_tasks.json
+  tags               = var.tags
+}
+resource "aws_iam_role_policy_attachment" "execution" {
+  role       = aws_iam_role.execution.name
+  policy_arn = "arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"
+}
+resource "aws_iam_role" "task" {
+  name               = "${var.name}-api-task"
+  assume_role_policy = data.aws_iam_policy_document.ecs_tasks.json
+  tags               = var.tags
+}
+resource "aws_iam_role_policy" "task" {
+  role = aws_iam_role.task.id
+  policy = jsonencode({ Version = "2012-10-17", Statement = [{ Effect = "Allow",
+  Action = ["bedrock-agentcore:InvokeAgentRuntime"], Resource = ["*"] }] })
+}
+resource "aws_iam_role" "infrastructure" {
+  name               = "${var.name}-api-infrastructure"
+  assume_role_policy = data.aws_iam_policy_document.ecs_infra.json
+  tags               = var.tags
+}
+resource "aws_iam_role_policy_attachment" "infrastructure" {
+  role       = aws_iam_role.infrastructure.name
+  policy_arn = "arn:aws:iam::aws:policy/service-role/AmazonECSInfrastructureRoleforExpressGatewayServices"
+}
+
+resource "aws_ecs_express_gateway_service" "api" {
+  service_name            = "${var.name}-api"
+  execution_role_arn      = aws_iam_role.execution.arn
+  infrastructure_role_arn = aws_iam_role.infrastructure.arn
+  task_role_arn           = aws_iam_role.task.arn
+  primary_container {
+    image          = var.image
+    container_port = 8080
+    dynamic "environment" {
+      for_each = var.environment
+      content {
+        name  = environment.key
+        value = environment.value
+      }
+    }
+  }
+  health_check_path = "/health"
+  tags              = var.tags
+}
+
+output "api_url" { value = "https://${aws_ecs_express_gateway_service.api.ingress_paths[0].endpoint}" }

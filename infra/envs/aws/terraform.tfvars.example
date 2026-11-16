@@ -1,0 +1,6 @@
+project     = "shopassist"
+region      = "eu-central-1"
+alert_email = "alertes@example.com"
+model_main  = "eu.anthropic.claude-sonnet-4-5-20250929-v1:0" # à remplacer par le profil eu. du modèle choisi
+model_small = "eu.amazon.nova-micro-v1:0"
+pii_action  = "ANONYMIZE"
