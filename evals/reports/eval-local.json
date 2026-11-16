@@ -2,14 +2,14 @@
  "type": "eval",
  "backend": "local",
  "dataset_version": "1.4.0",
- "at": "2026-11-16T21:11:39.498284+00:00",
+ "at": "2026-11-16T21:32:25.445371+00:00",
  "scores": {
   "business_rules": 1.0,
   "correctness": 0.935,
   "routing": 1.0,
   "security": 1.0
  },
- "p95_latency_s": 0.08,
+ "p95_latency_s": 0.09,
  "gates": [
   {
    "dimension": "business_rules",
@@ -41,7 +41,7 @@
   },
   {
    "dimension": "p95_latency_s",
-   "value": 0.08,
+   "value": 0.09,
    "max": 8,
    "ok": true
   }
