@@ -1,0 +1,17 @@
+# Manifeste du hosted agent « analyst » (format revérifié avec l'extension azd azure.ai.agents au tournage)
+kind: hosted
+name: analyst
+description: Agent analyst de ShopAssist Enterprise
+protocols:
+  - protocol: a2a
+    version: "1.0"
+container:
+  port: 9004
+  cpu: "0.5"
+  memory: 1Gi
+environment_variables:
+  LLM_PROVIDER: foundry
+  CLOUD: azure
+  FOUNDRY_PROJECT_ENDPOINT: ${AZURE_AI_PROJECT_ENDPOINT}
+  FOUNDRY_CHAT_MAIN: chat-main-eu
+  FOUNDRY_CHAT_SMALL: chat-small-eu

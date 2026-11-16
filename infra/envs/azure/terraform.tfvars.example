@@ -1,0 +1,9 @@
+project          = "shopassist"
+location         = "swedencentral"
+deployment_type  = "DataZoneStandard"
+alert_email      = "alertes@example.com"
+acr_image_prefix = "acrshopassistdev.azurecr.io"
+models = {
+  chat-main-eu  = { name = "gpt-4.1", version = "2025-04-14", capacity = 50 }      # à adapter au catalogue du jour
+  chat-small-eu = { name = "gpt-4.1-mini", version = "2025-04-14", capacity = 100 }
+}

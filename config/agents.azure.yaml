@@ -1,0 +1,6 @@
+# Catalogue Azure : URLs A2A des hosted agents, écrites par `make backends-refresh CLOUD=azure`
+agents:
+  orders:    { url: "", protocol: "0.3", auth: entra }
+  knowledge: { url: "", protocol: "1.0", auth: entra }
+  refund:    { url: "", protocol: "1.0", auth: entra }
+  analyst:   { url: "", protocol: "1.0", auth: entra }
