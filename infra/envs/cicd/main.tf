@@ -1,18 +1,5 @@
 # Confiance OIDC entre GitHub Actions et les trois clouds (module 14.1) : aucun secret dans GitHub.
-terraform {
-  required_version = ">= 1.11"
-  required_providers {
-    aws     = { source = "hashicorp/aws", version = "~> 6.51" }
-    azuread = { source = "hashicorp/azuread", version = "~> 3.6" }
-    azurerm = { source = "hashicorp/azurerm", version = "~> 4.50" }
-    google  = { source = "hashicorp/google", version = "~> 7.10" }
-  }
-  backend "s3" {
-    key          = "envs/cicd/terraform.tfstate"
-    use_lockfile = true
-    encrypt      = true
-  }
-}
+
 provider "aws" { region = var.aws_region }
 provider "azurerm" {
   features {}

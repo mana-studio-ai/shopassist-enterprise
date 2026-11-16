@@ -8,6 +8,7 @@ from __future__ import annotations
 import contextvars
 import json
 import os
+from pathlib import Path
 import re
 
 import httpx2
@@ -20,11 +21,8 @@ from shopassist_domain import REFUND_AUTO_APPROVAL_LIMIT_EUR, refund_decision
 MCP_URL = os.getenv("TOOLS_GATEWAY_URL", "http://localhost:8100/mcp")
 caller_customer_id: contextvars.ContextVar[str | None] = contextvars.ContextVar("caller", default=None)
 
-INSTRUCTIONS = (
-    "Tu es l'agent Remboursement de la marketplace ShopAssist. Pour toute demande de remboursement, appelle "
-    "l'outil evaluate_refund, puis renvoie uniquement son résultat JSON. Tu ne promets jamais un remboursement "
-    f"au-delà de {REFUND_AUTO_APPROVAL_LIMIT_EUR:.0f} € sans validation humaine."
-)
+PROMPT_FILE = Path(__file__).parents[1] / "prompts" / "refund.md"   # versionné, empreinte dans agent.manifest.yaml
+INSTRUCTIONS = PROMPT_FILE.read_text().strip().format(limit=f"{REFUND_AUTO_APPROVAL_LIMIT_EUR:.0f}")
 
 
 async def _order_status(customer_id: str, order_id: str) -> dict:

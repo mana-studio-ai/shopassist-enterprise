@@ -9,7 +9,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
-      - run: make install && make test
+      - run: make install && make test && make manifests-check
   eval:
     needs: lint-test
     runs-on: ubuntu-latest
