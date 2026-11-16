@@ -43,15 +43,20 @@ def _wait(url: str):
 
 @pytest.fixture(scope="module")
 def stack(tmp_path_factory):
-    mcp_port, orders_port = _free_port(), _free_port()
+    mcp_port, orders_port, refund_port = _free_port(), _free_port(), _free_port()
     procs = [_start("mcp-servers/orders", "orders_mcp.server", mcp_port, {})]
     procs.append(_start("agents/orders-strands", "orders_agent.server", orders_port, {
         "LLM_PROVIDER": "fake", "TOOLS_GATEWAY_URL": f"http://127.0.0.1:{mcp_port}/mcp",
         "PUBLIC_URL": f"http://127.0.0.1:{orders_port}/"}))
+    procs.append(_start("agents/refund-maf", "refund_agent.server", refund_port, {
+        "LLM_PROVIDER": "fake", "TOOLS_GATEWAY_URL": f"http://127.0.0.1:{mcp_port}/mcp",
+        "PUBLIC_URL": f"http://127.0.0.1:{refund_port}/"}))
     _wait(f"http://127.0.0.1:{orders_port}/.well-known/agent-card.json")
+    _wait(f"http://127.0.0.1:{refund_port}/.well-known/agent-card.json")
     catalog = tmp_path_factory.mktemp("cfg") / "agents.yaml"
     catalog.write_text(yaml.safe_dump({"agents": {
         "orders": {"url": f"http://127.0.0.1:{orders_port}", "protocol": "0.3"},
+        "refund": {"url": f"http://127.0.0.1:{refund_port}", "protocol": "1.0"},
         "knowledge": {"url": "http://127.0.0.1:1", "protocol": "1.0"},   # pas encore déployé : panne simulée
     }}))
     os.environ["AGENTS_CATALOG"] = str(catalog)

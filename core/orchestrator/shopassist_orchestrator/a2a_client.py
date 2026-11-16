@@ -9,6 +9,19 @@ from a2a.helpers.proto_helpers import get_message_text, get_artifact_text, new_t
 from a2a.types import Role, SendMessageRequest
 
 
+def task_text(task) -> list[str]:
+    """Texte de réponse d'une tâche A2A : artefacts, sinon message de statut, sinon dernier message de l'agent.
+
+    Les SDK ne rangent pas la réponse au même endroit (Strands : artefacts ; Agent Framework : historique).
+    """
+    if task.artifacts:
+        return [get_artifact_text(a) for a in task.artifacts]
+    if task.status.HasField("message"):
+        return [get_message_text(task.status.message)]
+    agent_msgs = [m for m in task.history if m.role == Role.ROLE_AGENT]
+    return [get_message_text(agent_msgs[-1])] if agent_msgs else []
+
+
 class AgentUnavailable(Exception):
     """L'agent n'a pas répondu (timeout, refus d'accès, panne)."""
 
@@ -29,10 +42,7 @@ async def call_agent(url: str, text: str, customer_id: str, timeout_s: float = 3
             if event.HasField("message"):
                 parts.append(get_message_text(event.message))
             elif event.HasField("task"):
-                for artifact in event.task.artifacts:
-                    parts.append(get_artifact_text(artifact))
-                if not event.task.artifacts and event.task.status.HasField("message"):
-                    parts.append(get_message_text(event.task.status.message))
+                parts.extend(task_text(event.task))
         return {"text": "\n".join(p for p in parts if p).strip(),
                 "latency_ms": round((time.perf_counter() - started) * 1000)}
     except Exception as exc:  # timeouts, 401/403, connexion refusée…
