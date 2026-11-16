@@ -1,11 +1,11 @@
 .PHONY: help install test test-mcp test-orders test-orchestrator up down
-COMPONENTS = mcp-servers/orders agents/orders-strands core/orchestrator
+COMPONENTS = mcp-servers/orders agents/orders-strands agents/refund-maf core/orchestrator
 
 help:                 ## Liste des commandes
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk -F':.*?## ' '{printf "  %-22s %s\n", $$1, $$2}'
 install:              ## Crée un environnement Python par composant (cf. docs/adr/0001)
-	@for c in $(COMPONENTS); do echo "→ $$c"; (cd $$c && uv venv -q .venv && uv pip install -q --python .venv/bin/python -e ".[test]"); done
-test: test-mcp test-orders test-orchestrator  ## Lance tous les tests
+	@for c in $(COMPONENTS); do echo "→ $$c"; (cd $$c && uv venv -q .venv && uv pip install -q --prerelease=allow --python .venv/bin/python -e ".[test]"); done
+test: test-mcp test-orders test-refund test-orchestrator  ## Lance tous les tests
 test-mcp:             ## Serveur MCP Commandes
 	cd mcp-servers/orders && .venv/bin/python -m pytest -q
 test-orders:          ## Agent Commandes (Strands, A2A 0.3)
@@ -16,3 +16,5 @@ up:                   ## Lance tout le système en local
 	docker compose up -d --build
 down:                 ## Arrête le système local et supprime les volumes
 	docker compose down -v
+test-refund:          ## Agent Remboursement (Agent Framework, A2A 1.0)
+	cd agents/refund-maf && .venv/bin/python -m pytest -q

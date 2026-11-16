@@ -8,7 +8,7 @@ Les SDK natifs n'embarquent pas la même version d'A2A :
 | Composant | SDK | `a2a-sdk` | Protocole exposé |
 |---|---|---|---|
 | Agent Commandes | Strands Agents 1.65 | 0.3.26 | A2A 0.3 |
-| Agent Remboursement | Agent Framework (a2a 1.0.0b) | 1.3.0 | A2A 1.0 |
+| Agent Remboursement | Agent Framework (`agent-framework-a2a` 1.0.0b261112) | 1.3.0 | A2A 1.0 |
 | Agent Connaissance | Google ADK 2.14 | 1.3.0 | A2A 1.0 |
 | Orchestrateur | LangGraph + `a2a-sdk` | 1.3.0 | client A2A 1.0 |
 

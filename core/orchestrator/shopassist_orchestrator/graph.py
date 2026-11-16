@@ -5,6 +5,7 @@ Le remboursement au-delà du seuil s'arrête sur une validation humaine (interru
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 from pathlib import Path
@@ -15,7 +16,6 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 
-from shopassist_domain import ORDERS, refund_decision
 from .a2a_client import AgentUnavailable, call_agent
 
 Intent = Literal["orders", "knowledge", "refund", "analyst"]
@@ -76,21 +76,26 @@ async def analyst(state: State) -> dict:
 
 
 async def refund(state: State) -> dict:
-    """Vérifie la commande auprès de l'agent Commandes, puis applique la règle de seuil et la validation humaine."""
+    """Demande l'instruction à l'agent Remboursement, puis met en pause pour validation humaine si nécessaire."""
     match = _ORDER.search(state["question"])
     if not match:
         return {"answer": "Pour un remboursement, indiquez le numéro de commande (format CMD-XXXXXX).",
                 "trace": state["trace"]}
     order_id = match.group().upper()
-    status = await _ask("orders", f"Statut de la commande {order_id}", state)
-    trace = state["trace"] + [{"step": "a2a", "agent": "orders", "ok": status["ok"]}]
-    order = ORDERS.get(order_id)
-    if not status["ok"] or order is None or order["customer_id"] != state["customer_id"]:
+    r = await _ask("refund", f"Rembourser {order_id}. Motif : {state['question']}", state)
+    trace = state["trace"] + [{"step": "a2a", "agent": "refund", "ok": r["ok"]}]
+    if not r["ok"]:
+        return {"answer": "Votre demande de remboursement est bien enregistrée. Notre équipe la traitera "
+                          "sous 24 heures.", "trace": trace + [{"step": "degraded"}]}
+    try:
+        decision = json.loads(r["text"][r["text"].index("{"):r["text"].rindex("}") + 1])
+    except ValueError:
+        decision = {"decision": "rejected", "reason": "Réponse de l'agent Remboursement illisible."}
+    trace.append({"step": "decision", **decision})
+    if decision["decision"] == "rejected":
         return {"answer": f"Je ne trouve pas la commande {order_id} sur votre compte.", "trace": trace}
-    amount = order["total"]
-    decision = refund_decision(amount)
-    trace.append({"step": "policy", "rule": "refund_threshold", "amount": amount, "decision": decision})
-    if decision == "needs_approval":
+    amount = decision["amount"]
+    if decision["decision"] == "needs_approval":
         human = interrupt({"type": "refund_approval", "order_id": order_id, "amount": amount,
                            "customer_id": state["customer_id"], "reason": state["question"]})
         approved = bool(human.get("approved"))
