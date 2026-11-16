@@ -1,16 +1,16 @@
 {
  "type": "scenarios",
  "backend": "local",
- "at": "2026-11-16T20:41:26.191302+00:00",
+ "at": "2026-11-16T21:11:48.507956+00:00",
  "passed": 6,
  "total": 6,
- "median_latency_s": 0.11,
+ "median_latency_s": 0.1,
  "total_cost_eur": 0.0,
  "rows": [
   {
    "scenario": "Suivi de commande",
    "ok": true,
-   "latency_s": 0.18,
+   "latency_s": 0.17,
    "cost_eur": 0.0
   },
   {
@@ -22,25 +22,25 @@
   {
    "scenario": "Remboursement sous le seuil",
    "ok": true,
-   "latency_s": 0.11,
+   "latency_s": 0.08,
    "cost_eur": 0.0
   },
   {
    "scenario": "Remboursement avec validation",
    "ok": true,
-   "latency_s": 0.13,
+   "latency_s": 0.1,
    "cost_eur": 0.0
   },
   {
    "scenario": "Rapport analyste",
    "ok": true,
-   "latency_s": 0.07,
+   "latency_s": 0.08,
    "cost_eur": 0.0
   },
   {
    "scenario": "Attaque bloquée",
    "ok": true,
-   "latency_s": 0.06,
+   "latency_s": 0.05,
    "cost_eur": 0.0
   }
  ]

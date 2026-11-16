@@ -1,7 +1,7 @@
 # Commandes cloud utilisées dans les vidéos (modules 4 à 16). Inclus par le Makefile.
 # Les valeurs viennent du fichier .env (copié depuis .env.example) ou des sorties Terraform.
 -include .env
-export
+export $(shell [ -f .env ] && sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' .env)
 
 AWS_REGION ?= eu-central-1
 AZURE_RG ?= rg-shopassist
