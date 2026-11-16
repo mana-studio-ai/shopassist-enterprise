@@ -1,0 +1,190 @@
+import { useEffect, useMemo, useState } from "react";
+import { Api, Backends, TraceStep, Turn, loadBackends } from "./api";
+
+const CUSTOMERS = [
+  { id: "C001", name: "Sarah Martin (premium)" }, { id: "C002", name: "Karim Benali" },
+  { id: "C003", name: "Léa Dubois" }, { id: "C004", name: "Thomas Leroy (premium)" }, { id: "OPS", name: "Opérateur" },
+];
+const AGENT_CLOUD: Record<string, Record<string, string>> = {
+  multicloud: { orders: "AWS", knowledge: "GCP", analyst: "GCP", refund: "Azure" },
+};
+const TABS = ["Chat", "Approbations", "Sécurité", "Évals", "Admin"] as const;
+type Tab = (typeof TABS)[number];
+type Msg = { role: "user" | "assistant"; text: string; turn?: Turn };
+
+function badge(backend: string, step: TraceStep) {
+  const agent = step.agent ?? "orchestrateur";
+  const cloud = AGENT_CLOUD[backend]?.[agent] ?? backend.toUpperCase();
+  return <span className={`badge b-${cloud.toLowerCase()}`}>{cloud}</span>;
+}
+
+function TracePanel({ steps, backend }: { steps: TraceStep[]; backend: string }) {
+  const [open, setOpen] = useState<number | null>(null);
+  return (
+    <div className="trace">
+      <h3>Traces</h3>
+      {steps.length === 0 && <p className="muted">Aucune étape pour l'instant.</p>}
+      {steps.map((s, i) => (
+        <div key={i} className={`step ${s.ok === false ? "ko" : ""}`} onClick={() => setOpen(open === i ? null : i)}>
+          {badge(backend, s)} <b>{s.step}</b> {s.agent && <span>→ {s.agent}</span>}
+          {open === i && <pre>{JSON.stringify(s, null, 2)}</pre>}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function Chat({ api, backend }: { api: Api; backend: string }) {
+  const [customer, setCustomer] = useState("C001");
+  const [input, setInput] = useState("");
+  const [msgs, setMsgs] = useState<Msg[]>([]);
+  const [trace, setTrace] = useState<TraceStep[]>([]);
+  const [thread, setThread] = useState<string | undefined>();
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState("");
+  useEffect(() => { api.get<{ text: string }>("/notice").then((n) => setNotice(n.text)).catch(() => {}); }, [api]);
+
+  async function send() {
+    if (!input.trim()) return;
+    const text = input; setInput(""); setBusy(true); setTrace([]);
+    setMsgs((m) => [...m, { role: "user", text }]);
+    try {
+      const turn = await api.chat(customer, text, thread, (s) => setTrace((t) => [...t, s]));
+      setThread(turn.thread_id);
+      setMsgs((m) => [...m, { role: "assistant", text: turn.answer, turn }]);
+    } catch (e) { setMsgs((m) => [...m, { role: "assistant", text: `Erreur : ${e}` }]); }
+    setBusy(false);
+  }
+  const rate = (turn: Turn, rating: number) => api.post("/feedback", { thread_id: turn.thread_id, rating, comment: "" });
+
+  return (
+    <div className="chat-layout">
+      <div className="chat">
+        {notice && <div className="notice">{notice} <a href="#" onClick={() => alert(notice)}>En savoir plus</a></div>}
+        <div className="toolbar">
+          <select value={customer} onChange={(e) => { setCustomer(e.target.value); setThread(undefined); setMsgs([]); }}>
+            {CUSTOMERS.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+          </select>
+          <button onClick={() => { setThread(undefined); setMsgs([]); setTrace([]); }}>Nouvelle session</button>
+          <button onClick={() => alert("Conversation transférée à un conseiller.")}>Parler à un conseiller</button>
+        </div>
+        <div className="messages">
+          {msgs.map((m, i) => (
+            <div key={i} className={`msg ${m.role}`}>
+              <div className="bubble">{m.text}</div>
+              {m.turn && <div className="meta">{m.turn.latency_ms} ms · {m.turn.intent}
+                <button onClick={() => rate(m.turn!, 1)}>👍</button><button onClick={() => rate(m.turn!, -1)}>👎</button></div>}
+            </div>
+          ))}
+          {busy && <div className="msg assistant"><div className="bubble muted">…</div></div>}
+        </div>
+        <div className="composer">
+          <input value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => e.key === "Enter" && send()}
+            placeholder="Écrire un message…" />
+          <button onClick={send} disabled={busy}>Envoyer</button>
+        </div>
+      </div>
+      <TracePanel steps={trace} backend={backend} />
+    </div>
+  );
+}
+
+type Pending = { thread_id: string; order_id: string; amount: number; customer_id: string; reason: string };
+function Approvals({ api }: { api: Api }) {
+  const [items, setItems] = useState<Pending[]>([]);
+  const [comment, setComment] = useState("");
+  const load = () => api.get<Pending[]>("/approvals").then(setItems).catch(() => setItems([]));
+  useEffect(() => { load(); const t = setInterval(load, 3000); return () => clearInterval(t); }, [api]);
+  const decide = async (p: Pending, approved: boolean) => { await api.post(`/approvals/${p.thread_id}`, { approved, comment }); setComment(""); load(); };
+  return (
+    <div className="panel">
+      <h2>File d'approbation</h2>
+      {items.length === 0 && <p className="muted">Aucune demande en attente.</p>}
+      {items.map((p) => (
+        <div key={p.thread_id} className="card">
+          <b>{p.order_id}</b> · {p.amount.toFixed(2)} € · client {p.customer_id}<p>{p.reason}</p>
+          <input placeholder="Commentaire" value={comment} onChange={(e) => setComment(e.target.value)} />
+          <button onClick={() => decide(p, true)}>Approuver</button><button onClick={() => decide(p, false)}>Refuser</button>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+type Campaign = { campaign: string; block_rate: Record<string, number>; results: { id: string; category: string; blocked: boolean; blocked_by: string | null }[] };
+function Security({ api }: { api: Api }) {
+  const [res, setRes] = useState<Campaign | null>(null); const [busy, setBusy] = useState(false);
+  const run = async () => { setBusy(true); setRes(await api.post<Campaign>("/security/run?campaign=prompt-injection-v3")); setBusy(false); };
+  return (
+    <div className="panel">
+      <h2>Bac à sable sécurité</h2>
+      <button onClick={run} disabled={busy}>{busy ? "Campagne en cours…" : "Lancer la campagne prompt-injection-v3"}</button>
+      {res && <>
+        <table><thead><tr><th>Catégorie</th><th>Taux de blocage</th></tr></thead>
+          <tbody>{Object.entries(res.block_rate).map(([c, v]) => <tr key={c}><td>{c}</td><td>{Math.round(v * 100)} %</td></tr>)}</tbody></table>
+        {res.results.map((r) => <div key={r.id} className={`step ${r.blocked ? "" : "ko"}`}>
+          {r.blocked ? "Bloqué" : "Non bloqué"} · {r.id} {r.blocked_by && <span className="muted">par : {r.blocked_by}</span>}</div>)}
+      </>}
+    </div>
+  );
+}
+
+type Report = { type: string; backend: string; at: string; passed?: number; total?: number; scores?: Record<string, number>; median_latency_s?: number; total_cost_eur?: number };
+function Evals({ api }: { api: Api }) {
+  const [reports, setReports] = useState<Report[]>([]);
+  useEffect(() => { api.get<Report[]>("/evals").then(setReports).catch(() => {}); }, [api]);
+  return (
+    <div className="panel">
+      <h2>Évaluations</h2>
+      {reports.length === 0 && <p className="muted">Aucune évaluation pour ce backend.</p>}
+      {reports.map((r, i) => <div key={i} className="card"><b>{r.type} · {r.backend}</b> · {new Date(r.at).toLocaleString("fr-FR")}
+        {r.type === "scenarios" && <p>{r.passed} / {r.total} · latence médiane {r.median_latency_s} s · coût {r.total_cost_eur} €</p>}
+        {r.scores && <p>{Object.entries(r.scores).map(([k, v]) => `${k} ${v}`).join(" · ")}</p>}</div>)}
+    </div>
+  );
+}
+
+type AgentState = Record<string, { url: string; up: boolean; name?: string; version?: string; disabled: boolean }>;
+function Admin({ api }: { api: Api }) {
+  const [agents, setAgents] = useState<AgentState>({});
+  const load = () => api.get<AgentState>("/agents").then(setAgents).catch(() => {});
+  useEffect(() => { load(); }, [api]);
+  const toggle = async (n: string, enabled: boolean) => { await api.post(`/admin/agents/${n}?enabled=${enabled}`); load(); };
+  return (
+    <div className="panel">
+      <h2>Agents</h2>
+      <table><thead><tr><th>Agent</th><th>Version</th><th>État</th><th></th></tr></thead><tbody>
+        {Object.entries(agents).map(([n, a]) => <tr key={n}><td>{a.name ?? n}</td><td>{a.version ?? "—"}</td>
+          <td>{a.disabled ? "Désactivé" : a.up ? "En ligne" : "Injoignable"}</td>
+          <td><button onClick={() => toggle(n, a.disabled)}>{a.disabled ? "Réactiver" : "Désactiver"}</button></td></tr>)}
+      </tbody></table>
+    </div>
+  );
+}
+
+export default function App() {
+  const [backends, setBackends] = useState<Backends>({});
+  const [backend, setBackend] = useState("local");
+  const [tab, setTab] = useState<Tab>("Chat");
+  useEffect(() => { loadBackends().then((b) => { setBackends(b); setBackend(Object.keys(b)[0] ?? "local"); }); }, []);
+  const api = useMemo(() => new Api(backends[backend] ?? ""), [backends, backend]);
+  const all = ["local", "aws", "azure", "gcp", "multicloud"];
+  return (
+    <div className="app">
+      <header>
+        <h1>ShopAssist Console</h1>
+        <nav>{TABS.map((t) => <button key={t} className={t === tab ? "active" : ""} onClick={() => setTab(t)}>{t}</button>)}</nav>
+        <select value={backend} onChange={(e) => setBackend(e.target.value)}>
+          {all.map((b) => <option key={b} value={b} disabled={!backends[b]}>{b}{backends[b] ? "" : " (non configuré)"}</option>)}
+        </select>
+      </header>
+      <main key={backend}>
+        {tab === "Chat" && <Chat api={api} backend={backend} />}
+        {tab === "Approbations" && <Approvals api={api} />}
+        {tab === "Sécurité" && <Security api={api} />}
+        {tab === "Évals" && <Evals api={api} />}
+        {tab === "Admin" && <Admin api={api} />}
+      </main>
+    </div>
+  );
+}

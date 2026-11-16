@@ -37,3 +37,8 @@ scenarios:            ## Les 6 scénarios de recette : make scenarios BACKEND=aw
 	cd scripts && ../$(PY) scenarios.py --backend $(BACKEND) --repeat $(REPEAT)
 eval:                 ## Suite d'évaluation et portes de qualité : make eval BACKEND=aws
 	cd scripts && ../$(PY) run_evals.py --backend $(BACKEND)
+API_URL ?= http://localhost:8080
+console-build:        ## Construit la Console : make console-build API_URL=https://... [BACKEND=aws]
+	cd console && npm ci --silent && npm run build && printf '{ "backends": { "%s": "%s" } }\n' "$(BACKEND)" "$(API_URL)" > dist/config.json
+console-dev:          ## Console en développement sur http://localhost:3000
+	cd console && npm run dev
