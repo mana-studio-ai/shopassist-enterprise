@@ -1,0 +1,12 @@
+{
+  "title": "ShopAssist — Vue globale",
+  "uid": "shopassist-global",
+  "templating": { "list": [ { "name": "cloud", "type": "custom", "query": "all,aws,azure,gcp", "current": { "text": "all", "value": "all" } } ] },
+  "panels": [
+    { "type": "timeseries", "title": "Requêtes par cloud", "gridPos": { "x": 0, "y": 0, "w": 12, "h": 8 } },
+    { "type": "timeseries", "title": "Latence p95 par agent", "gridPos": { "x": 12, "y": 0, "w": 12, "h": 8 } },
+    { "type": "timeseries", "title": "Taux d'erreur par agent", "gridPos": { "x": 0, "y": 8, "w": 12, "h": 8 } },
+    { "type": "barchart", "title": "Coût par fonctionnalité (gen_ai.usage × prix)", "gridPos": { "x": 12, "y": 8, "w": 12, "h": 8 } },
+    { "type": "timeseries", "title": "Canary : score d'évaluation en ligne par version", "gridPos": { "x": 0, "y": 16, "w": 24, "h": 8 } }
+  ]
+}

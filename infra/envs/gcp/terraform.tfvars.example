@@ -1,0 +1,4 @@
+project     = "shopassist-dev"
+region      = "europe-west1"
+alert_email = "alertes@example.com"
+# access_policy_id = "123456789"  # pour VPC Service Controls (organisation requise)
