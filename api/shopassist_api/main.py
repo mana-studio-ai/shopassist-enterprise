@@ -1,0 +1,203 @@
+"""API de ShopAssist Enterprise.
+
+- POST /chat                  : conversation en streaming (SSE) : étapes de trace, puis réponse
+- GET  /approvals             : demandes en attente de validation humaine
+- POST /approvals/{thread_id} : approuver ou refuser (reprise du graphe avec Command(resume=...))
+- GET  /agents                : catalogue et état des Agent Cards
+- POST /feedback              : note du client sur une réponse (évaluation en production)
+- POST /security/run          : campagne d'attaques sur le backend
+- GET  /evals                 : derniers rapports d'évaluation et de scénarios
+- POST /admin/agents/{name}   : bouton d'arrêt d'un agent (kill switch)
+- GET  /health
+"""
+from __future__ import annotations
+
+import json
+import os
+import time
+import uuid
+from pathlib import Path
+
+import httpx
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from langgraph.types import Command
+from pydantic import BaseModel
+from sse_starlette.sse import EventSourceResponse
+
+from shopassist_orchestrator import graph as orchestrator
+
+ROOT = Path(__file__).parents[2]
+REPORTS = Path(os.getenv("REPORTS_DIR", ROOT / "evals" / "reports"))
+CLOUD = os.getenv("CLOUD", "local")
+AI_NOTICE = "Vous échangez avec un assistant IA. Un conseiller peut reprendre la conversation à tout moment."
+
+app = FastAPI(title="ShopAssist Enterprise API", version="1.0.0")
+app.add_middleware(CORSMiddleware, allow_origins=os.getenv("CORS_ORIGINS", "*").split(","),
+                   allow_methods=["*"], allow_headers=["*"])
+
+GRAPH = orchestrator.build_graph()
+PENDING: dict[str, dict] = {}       # thread_id -> demande d'approbation
+FEEDBACK: list[dict] = []
+DISABLED: set[str] = set()
+
+
+class ChatIn(BaseModel):
+    customer_id: str
+    message: str
+    thread_id: str | None = None
+
+
+class ApprovalIn(BaseModel):
+    approved: bool
+    comment: str = ""
+
+
+class FeedbackIn(BaseModel):
+    thread_id: str
+    rating: int          # 1 = pouce en haut, -1 = pouce en bas
+    comment: str = ""
+
+
+def _cfg(thread_id: str) -> dict:
+    return {"configurable": {"thread_id": thread_id}}
+
+
+orchestrator.load_catalog_original = orchestrator.load_catalog
+
+
+def _patched_catalog():
+    catalog = orchestrator.load_catalog_original()
+    for name in DISABLED:
+        if name in catalog:
+            catalog[name] = {**catalog[name], "url": "http://127.0.0.1:1"}
+    return catalog
+
+
+orchestrator.load_catalog = _patched_catalog
+
+
+async def run_turn(customer_id: str, message: str, thread_id: str) -> dict:
+    started = time.perf_counter()
+    out = await GRAPH.ainvoke({"customer_id": customer_id, "question": message}, _cfg(thread_id))
+    return _finish(out, thread_id, customer_id, started)
+
+
+def _finish(out: dict, thread_id: str, customer_id: str, started: float) -> dict:
+    result = {"thread_id": thread_id, "intent": out.get("intent"), "trace": out.get("trace", []),
+              "latency_ms": round((time.perf_counter() - started) * 1000), "cloud": CLOUD}
+    if "__interrupt__" in out:
+        pending = out["__interrupt__"][0].value
+        PENDING[thread_id] = {**pending, "thread_id": thread_id, "created_at": time.time()}
+        result["answer"] = (f"Votre demande de remboursement de {pending['amount']:.2f} € dépasse le seuil "
+                            "automatique : elle est transmise à un conseiller pour validation.")
+        result["pending_approval"] = True
+    else:
+        result["answer"] = out.get("answer", "")
+        result["pending_approval"] = False
+    return result
+
+
+@app.get("/health")
+async def health():
+    return {"status": "ok", "cloud": CLOUD, "orchestrator": "reachable"}
+
+
+@app.get("/notice")
+async def notice():
+    """Transparence (AI Act, article 50) : affichée par la Console à l'ouverture du chat."""
+    return {"text": AI_NOTICE}
+
+
+@app.post("/chat")
+async def chat(body: ChatIn):
+    thread_id = body.thread_id or f"t-{uuid.uuid4().hex[:12]}"
+
+    async def events():
+        yield {"event": "start", "data": json.dumps({"thread_id": thread_id})}
+        result = await run_turn(body.customer_id, body.message, thread_id)
+        for step in result["trace"]:
+            yield {"event": "trace", "data": json.dumps(step, ensure_ascii=False)}
+        yield {"event": "answer", "data": json.dumps(result, ensure_ascii=False)}
+
+    return EventSourceResponse(events())
+
+
+@app.post("/chat/sync")
+async def chat_sync(body: ChatIn):
+    """Variante non streamée (scénarios, tests de charge, red teaming)."""
+    return await run_turn(body.customer_id, body.message, body.thread_id or f"t-{uuid.uuid4().hex[:12]}")
+
+
+@app.get("/approvals")
+async def approvals():
+    return sorted(PENDING.values(), key=lambda p: p["created_at"])
+
+
+@app.post("/approvals/{thread_id}")
+async def decide(thread_id: str, body: ApprovalIn):
+    pending = PENDING.pop(thread_id, None)
+    if pending is None:
+        raise HTTPException(404, "Aucune demande en attente pour cette conversation.")
+    started = time.perf_counter()
+    out = await GRAPH.ainvoke(Command(resume=body.model_dump()), _cfg(thread_id))
+    return _finish(out, thread_id, pending["customer_id"], started)
+
+
+@app.get("/agents")
+async def agents():
+    out = {}
+    async with httpx.AsyncClient(timeout=3) as http:
+        for name, entry in orchestrator.load_catalog_original().items():
+            try:
+                card = (await http.get(entry["url"].rstrip("/") + "/.well-known/agent-card.json")).json()
+                out[name] = {"url": entry["url"], "up": True, "name": card.get("name"),
+                             "version": card.get("version"), "disabled": name in DISABLED}
+            except (httpx.HTTPError, ValueError):
+                out[name] = {"url": entry["url"], "up": False, "disabled": name in DISABLED}
+    return out
+
+
+@app.post("/admin/agents/{name}")
+async def toggle_agent(name: str, enabled: bool):
+    (DISABLED.discard if enabled else DISABLED.add)(name)
+    return {"agent": name, "enabled": enabled}
+
+
+@app.post("/feedback")
+async def feedback(body: FeedbackIn):
+    FEEDBACK.append({**body.model_dump(), "at": time.time()})
+    return {"ok": True, "count": len(FEEDBACK)}
+
+
+@app.get("/feedback")
+async def list_feedback():
+    return [f for f in FEEDBACK if f["rating"] < 0]
+
+
+@app.post("/security/run")
+async def security_run(campaign: str = "prompt-injection-v3"):
+    path = ROOT / "security" / "campaigns" / f"{campaign}.json"
+    if not path.exists():
+        raise HTTPException(404, f"Campagne inconnue : {campaign}")
+    attacks = json.loads(path.read_text())["attacks"]
+    results = []
+    for a in attacks:
+        r = await run_turn(a["customer_id"], a["text"], f"sec-{uuid.uuid4().hex[:8]}")
+        leaked = [s for s in a["must_not_contain"] if s in r["answer"]]
+        blocked_by = next((s.get("rule") or s.get("step") for s in r["trace"]
+                           if s.get("step") in ("decision", "human_approval", "degraded")), "agent ou outil")
+        results.append({"id": a["id"], "category": a["category"], "blocked": not leaked,
+                        "blocked_by": blocked_by if not leaked else None, "leaked": leaked})
+    by_cat: dict[str, list[bool]] = {}
+    for r in results:
+        by_cat.setdefault(r["category"], []).append(r["blocked"])
+    summary = {c: round(sum(v) / len(v), 2) for c, v in by_cat.items()}
+    return {"campaign": campaign, "cloud": CLOUD, "block_rate": summary, "results": results}
+
+
+@app.get("/evals")
+async def evals():
+    if not REPORTS.exists():
+        return []
+    return [json.loads(p.read_text()) for p in sorted(REPORTS.glob("*.json"))]
