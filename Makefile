@@ -1,4 +1,4 @@
-.PHONY: help install test test-mcp test-orders test-orchestrator up down
+.PHONY: help install test test-mcp test-orders test-refund test-knowledge test-analyst test-orchestrator test-api up down dev dev-naive api-dev scenarios eval console-build console-dev
 COMPONENTS = mcp-servers/orders agents/orders-strands agents/refund-maf agents/knowledge-adk agents/analyst core/orchestrator api
 
 help:                 ## Liste des commandes
@@ -42,3 +42,5 @@ console-build:        ## Construit la Console : make console-build API_URL=https
 	cd console && npm ci --silent && npm run build && printf '{ "backends": { "%s": "%s" } }\n' "$(BACKEND)" "$(API_URL)" > dist/config.json
 console-dev:          ## Console en développement sur http://localhost:3000
 	cd console && npm run dev
+
+include cloud.mk

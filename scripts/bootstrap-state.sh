@@ -1,6 +1,19 @@
 #!/usr/bin/env bash
 # Crée l'espace de stockage du state Terraform sur un cloud (module 3.3) : make bootstrap-state CLOUD=aws
 set -euo pipefail
+if [ "${1:-}" = "--delete" ]; then
+  # Suppression des backends de state (fin de formation, make teardown-all)
+  for f in "$(dirname "$0")"/../infra/backend-*.hcl; do
+    [ -f "$f" ] || continue
+    case "$f" in
+      *aws.hcl) b=$(grep bucket "$f" | cut -d'"' -f2); aws s3 rm "s3://$b" --recursive && aws s3api delete-bucket --bucket "$b" ;;
+      *azure.hcl) az group delete -n rg-shopassist-tfstate --yes --no-wait ;;
+      *gcp.hcl) b=$(grep bucket "$f" | cut -d'"' -f2); gcloud storage rm -r "gs://$b" ;;
+    esac
+    rm -f "$f"; echo "supprimé : $f"
+  done
+  exit 0
+fi
 CLOUD="${1:?Usage : bootstrap-state.sh aws|azure|gcp}"
 SUFFIX="$(echo "${USER:-formation}$(date +%s)" | sha1sum | cut -c1-6)"
 OUT="$(dirname "$0")/../infra/backend-${CLOUD}.hcl"

@@ -22,6 +22,9 @@ async def invocations(request: Request) -> JSONResponse:
     body = await request.json()
     thread_id = body.get("thread_id") or f"t-{uuid.uuid4().hex[:12]}"
     cfg = {"configurable": {"thread_id": thread_id}}
+    if body.get("question") == "__whoami__" and os.getenv("ALLOW_WHOAMI") == "true":
+        from .whoami import report
+        return JSONResponse({"thread_id": thread_id, "whoami": report()})
     if "resume" in body:
         out = await GRAPH.ainvoke(Command(resume=body["resume"]), cfg)
     else:

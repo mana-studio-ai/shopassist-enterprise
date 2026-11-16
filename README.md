@@ -29,6 +29,34 @@ docker compose up -d --build
 open http://localhost:3000    # ShopAssist Console
 ```
 
+## Commandes utiles
+
+```bash
+make help               # toutes les commandes, avec leur description
+make install && make test   # environnements Python et tests (sans cloud, modèles factices)
+make dev                # pile locale sans Docker (ports 8100, 9001 à 9004), puis make api-dev (8080)
+make scenarios          # les 6 scénarios de recette
+make eval               # suite d'évaluation et portes de qualité
+make redteam-local      # campagne prompt-injection-v3 (40 attaques)
+```
+
+Les commandes cloud (`aws-*`, `azure-*`, `gcp-*`, `mc-*`, exploitation, FinOps) sont dans `cloud.mk`.
+
+## Organisation du dépôt
+
+| Dossier | Contenu |
+|---|---|
+| `infra/modules`, `infra/envs` | Modules Terraform par cloud ; environnements `aws`, `azure`, `gcp`, `multicloud`, `cicd`, `observability` |
+| `infra/aws-agents`, `infra/azure-agents` | Projets de la CLI AgentCore et d'azd (déploiement manuel des modules 4 et 6) |
+| `config` | Catalogues d'agents par backend, URL des API, registre de gouvernance, prix |
+| `evals` | Jeux de données versionnés, seuils, juges, rapports |
+| `security` | Campagnes d'attaques, configuration promptfoo, empreintes des outils MCP |
+| `policies` | Politiques OPA (plans Terraform) et Cedar (passerelle AgentCore) |
+| `observability`, `load` | Tableau de bord Grafana, test de charge k6 |
+| `docs/adr`, `docs/runbooks`, `docs/knowledge` | Décisions d'architecture, procédures d'incident, base de connaissances |
+| `challenge` | Défi final : l'agent Fidélité |
+| `.github/workflows` | Pipelines `app`, `infra`, `whoami` |
+
 ## Suivre la formation
 
 Chaque module a son tag : `git checkout module-04` donne l'état du projet au début du module 4.

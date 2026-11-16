@@ -1,0 +1,13 @@
+{
+  "name": "shopassist",
+  "region": "eu-central-1",
+  "runtimes": [
+    { "name": "orchestrator", "protocol": "HTTP", "build": { "context": "../..", "dockerfile": "core/orchestrator/Dockerfile" },
+      "environment": { "LLM_PROVIDER": "bedrock", "CLOUD": "aws", "AGENTS_CATALOG": "/app/config/agents.aws.yaml" } },
+    { "name": "orders", "protocol": "A2A", "build": { "context": "../..", "dockerfile": "agents/orders-strands/Dockerfile" },
+      "environment": { "LLM_PROVIDER": "bedrock", "MCP_URL": "${runtime:orders_mcp}" } },
+    { "name": "orders_mcp", "protocol": "MCP", "build": { "context": "../..", "dockerfile": "mcp-servers/orders/Dockerfile" },
+      "environment": { "STRICT_IDENTITY": "true" } }
+  ],
+  "observability": { "enabled": true }
+}

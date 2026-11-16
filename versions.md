@@ -15,3 +15,20 @@ Relevées le 16/11/2026. Toute montée de version passe par une pull request et 
 | Terraform | `terraform` | ≥ 1.11 (verrou natif S3) |
 
 > Note : MCP 2.x a renommé `FastMCP` en `MCPServer` (`from mcp.server.mcpserver import MCPServer`).
+
+## À revérifier au tournage
+
+Ces éléments évoluent vite. Les commentaires `# à vérifier` dans le code signalent les mêmes points.
+
+| Élément | Où | Pourquoi |
+|---|---|---|
+| Ressource `aws_ecs_express_gateway_service` | `infra/modules/aws/api_ecs_express` | Service récent, arguments susceptibles d'évoluer dans le provider |
+| Arguments des ressources `aws_bedrockagentcore_*` | `infra/modules/aws/agentcore` | Provider AWS 6.x, ressources AgentCore ajoutées récemment |
+| Format de `agentcore.json` | `infra/aws-agents` | Suivre la version de la CLI `@aws/agentcore` (`agentcore validate`) |
+| Manifeste azd des hosted agents | `infra/azure-agents` | Extension `azure.ai.agents` en préversion |
+| Versions d'API Foundry (`api-version`) | `infra/modules/azure/foundry`, `scripts/azure`, `scripts/ops.py` | Préversions datées |
+| `package_spec` de `google_vertex_ai_reasoning_engine` | `infra/modules/gcp/platform` | Nom historique conservé par le provider après le renommage en Agent Runtime |
+| Commandes `gcloud beta agent-platform` | `cloud.mk`, `scripts/cloud` | Groupe de commandes en bêta |
+| Plugins promptfoo | `security/promptfooconfig.yaml` | Noms des plugins et stratégies selon la version |
+
+La CI (`.github/workflows/infra.yml`) exécute `terraform validate` sur chaque environnement : c'est le premier signal en cas d'écart.

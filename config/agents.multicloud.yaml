@@ -1,0 +1,7 @@
+# Catalogue multi-cloud (module 10) : orchestrateur sur AWS, chaque agent sur son cloud « naturel ».
+# Les URL sont écrites par terraform (envs/multicloud) ; la version suivie par mc-cards est la version majeure attendue.
+agents:
+  orders:    { url: "", cloud: aws,   version: 1.x, protocol: "0.3", auth: aws-sigv4 }
+  refund:    { url: "", cloud: azure, version: 1.x, protocol: "1.0", auth: entra-federated }
+  knowledge: { url: "", cloud: gcp,   version: 1.x, protocol: "1.0", auth: gcp-wif }
+  analyst:   { url: "", cloud: gcp,   version: 1.x, protocol: "1.0", auth: gcp-wif }

@@ -1,0 +1,6 @@
+# Catalogue Google Cloud : agents sur Agent Runtime (URL A2A écrites par make backends-refresh)
+agents:
+  orders:    { url: "", version: 1.2.0, protocol: "0.3", auth: gcp-oauth }
+  knowledge: { url: "", version: 1.1.0, protocol: "1.0", auth: gcp-oauth }
+  refund:    { url: "", version: 1.0.3, protocol: "1.0", auth: gcp-oauth }
+  analyst:   { url: "", version: 1.0.0, protocol: "1.0", auth: gcp-oauth }
