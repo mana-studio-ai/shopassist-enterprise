@@ -11,18 +11,18 @@ jobs:
       max-parallel: 1
       matrix: { env: [aws, azure, gcp] }
     steps:
-      - uses: actions/checkout@v4
-      - uses: hashicorp/setup-terraform@v3
-        with: { terraform_version: 1.13.4 }
+      - uses: actions/checkout@v7
+      - uses: hashicorp/setup-terraform@v4
+        with: { terraform_version: 1.17.2 }
       - name: Plan relu sur la pull request
-        uses: dawidd6/action-download-artifact@v6
+        uses: dawidd6/action-download-artifact@v28
         with: { workflow: infra-plan.yml, name: "plan-${{ matrix.env }}", path: plan, search_artifacts: true }
-      - uses: aws-actions/configure-aws-credentials@v4
+      - uses: aws-actions/configure-aws-credentials@v6
         with: { role-to-assume: "${{ vars.AWS_ROLE_ARN }}", aws-region: eu-central-1 }
-      - uses: azure/login@v2
+      - uses: azure/login@v3
         if: matrix.env == 'azure'
         with: { client-id: "${{ vars.AZURE_CLIENT_ID }}", tenant-id: "${{ vars.AZURE_TENANT_ID }}", subscription-id: "${{ vars.AZURE_SUBSCRIPTION_ID }}" }
-      - uses: google-github-actions/auth@v2
+      - uses: google-github-actions/auth@v3
         if: matrix.env == 'gcp'
         with: { workload_identity_provider: "${{ vars.GCP_WIF_PROVIDER }}", service_account: "${{ vars.GCP_SERVICE_ACCOUNT }}" }
       - name: apply du plan enregistré (pas de nouveau plan)

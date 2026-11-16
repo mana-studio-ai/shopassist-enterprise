@@ -9,29 +9,29 @@ jobs:
   lint-test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
       - run: make install && make test && make manifests-check
   eval:
     needs: lint-test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
       - run: make install && make eval BACKEND=local
       - run: api/.venv/bin/python scripts/report_md.py evals/reports > eval-report.md
         if: always()
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with: { name: eval-report, path: eval-report.md }
   redteam:
     needs: lint-test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
       - run: make install && make redteam-local HTML=redteam-report.html
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with: { name: redteam-report, path: redteam-report.html }
   build:
@@ -50,24 +50,24 @@ jobs:
           - { name: api, path: api }
           - { name: console, path: console }
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/login-action@v3
+      - uses: actions/checkout@v7
+      - uses: docker/login-action@v4
         with: { registry: ghcr.io, username: "${{ github.actor }}", password: "${{ secrets.GITHUB_TOKEN }}" }
-      - uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@v7
         with: { context: ., file: "${{ matrix.path }}/Dockerfile", push: true, tags: "${{ env.REGISTRY }}/${{ matrix.name }}:${{ github.sha }}" }
   scan:
     needs: build
     runs-on: ubuntu-latest
     strategy: { matrix: { name: [orchestrator, orders, knowledge, refund, analyst, mcp-orders, api, console] } }
     steps:
-      - uses: aquasecurity/trivy-action@0.28.0
+      - uses: aquasecurity/trivy-action@v0.36.0
         with: { image-ref: "${{ env.REGISTRY }}/${{ matrix.name }}:${{ github.sha }}", severity: "CRITICAL,HIGH", exit-code: "1", ignore-unfixed: true }
   sign:
     needs: scan
     runs-on: ubuntu-latest
     steps:
-      - uses: sigstore/cosign-installer@v3
-      - uses: docker/login-action@v3
+      - uses: sigstore/cosign-installer@v4
+      - uses: docker/login-action@v4
         with: { registry: ghcr.io, username: "${{ github.actor }}", password: "${{ secrets.GITHUB_TOKEN }}" }
       - name: Signature sans clé (OIDC)
         run: for n in orchestrator orders knowledge refund analyst mcp-orders api console; do cosign sign --yes "$REGISTRY/$n:${{ github.sha }}"; done
@@ -77,14 +77,14 @@ jobs:
     environment: staging
     strategy: { matrix: { cloud: [aws, azure, gcp] } }
     steps:
-      - uses: actions/checkout@v4
-      - uses: aws-actions/configure-aws-credentials@v4
+      - uses: actions/checkout@v7
+      - uses: aws-actions/configure-aws-credentials@v6
         if: matrix.cloud == 'aws'
         with: { role-to-assume: "${{ vars.AWS_ROLE_ARN }}", aws-region: eu-central-1 }
-      - uses: azure/login@v2
+      - uses: azure/login@v3
         if: matrix.cloud == 'azure'
         with: { client-id: "${{ vars.AZURE_CLIENT_ID }}", tenant-id: "${{ vars.AZURE_TENANT_ID }}", subscription-id: "${{ vars.AZURE_SUBSCRIPTION_ID }}" }
-      - uses: google-github-actions/auth@v2
+      - uses: google-github-actions/auth@v3
         if: matrix.cloud == 'gcp'
         with: { workload_identity_provider: "${{ vars.GCP_WIF_PROVIDER }}", service_account: "${{ vars.GCP_SERVICE_ACCOUNT }}" }
       - run: make deploy-${{ matrix.cloud }} TAG=${{ github.sha }} STAGE=staging
@@ -94,8 +94,8 @@ jobs:
     environment: staging
     strategy: { matrix: { cloud: [aws, azure, gcp] } }
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
       - run: make install && make scenarios BACKEND=${{ matrix.cloud }}
         env: { API_URL: "${{ vars[format('API_URL_STAGING_{0}', matrix.cloud)] }}" }
   deploy-production:
@@ -104,14 +104,14 @@ jobs:
     environment: production
     strategy: { matrix: { cloud: [aws, azure, gcp] } }
     steps:
-      - uses: actions/checkout@v4
-      - uses: aws-actions/configure-aws-credentials@v4
+      - uses: actions/checkout@v7
+      - uses: aws-actions/configure-aws-credentials@v6
         if: matrix.cloud == 'aws'
         with: { role-to-assume: "${{ vars.AWS_ROLE_ARN }}", aws-region: eu-central-1 }
-      - uses: azure/login@v2
+      - uses: azure/login@v3
         if: matrix.cloud == 'azure'
         with: { client-id: "${{ vars.AZURE_CLIENT_ID }}", tenant-id: "${{ vars.AZURE_TENANT_ID }}", subscription-id: "${{ vars.AZURE_SUBSCRIPTION_ID }}" }
-      - uses: google-github-actions/auth@v2
+      - uses: google-github-actions/auth@v3
         if: matrix.cloud == 'gcp'
         with: { workload_identity_provider: "${{ vars.GCP_WIF_PROVIDER }}", service_account: "${{ vars.GCP_SERVICE_ACCOUNT }}" }
       - run: make deploy-${{ matrix.cloud }} TAG=${{ github.sha }} STAGE=production
