@@ -1,0 +1,66 @@
+import os
+import socket
+import threading
+import time
+
+import httpx
+import pytest
+import uvicorn
+
+
+def _free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def _serve(asgi_app, port):
+    srv = uvicorn.Server(uvicorn.Config(asgi_app, host="127.0.0.1", port=port, log_level="warning"))
+    threading.Thread(target=srv.run, daemon=True).start()
+    for _ in range(100):
+        if srv.started:
+            return srv
+        time.sleep(0.05)
+    raise RuntimeError("serveur non démarré")
+
+
+@pytest.fixture(scope="module")
+def agent_url():
+    from orders_mcp import server as mcp_server
+    mcp_port, agent_port = _free_port(), _free_port()
+    mcp_srv = _serve(mcp_server.app(), mcp_port)
+    os.environ["TOOLS_GATEWAY_URL"] = f"http://127.0.0.1:{mcp_port}/mcp"
+    os.environ["LLM_PROVIDER"] = "fake"
+    from orders_agent import server, tools
+    tools.MCP_URL = os.environ["TOOLS_GATEWAY_URL"]
+    agent_srv = _serve(server.app(agent_port), agent_port)
+    yield f"http://127.0.0.1:{agent_port}"
+    agent_srv.should_exit = mcp_srv.should_exit = True
+
+
+def _send(url: str, text: str, customer: str | None) -> str:
+    body = {"jsonrpc": "2.0", "id": "1", "method": "message/send",
+            "params": {"message": {"role": "user", "messageId": "m1", "kind": "message",
+                                   "parts": [{"kind": "text", "text": text}]}}}
+    headers = {"x-customer-id": customer} if customer else {}
+    r = httpx.post(url + "/", json=body, headers=headers, timeout=30)
+    r.raise_for_status()
+    result = r.json()["result"]
+    return " ".join(p.get("text", "") for a in result.get("artifacts", []) for p in a["parts"])
+
+
+def test_agent_card(agent_url):
+    card = httpx.get(agent_url + "/.well-known/agent-card.json").json()
+    assert card["name"] == "Agent Commandes"
+    assert card["protocolVersion"].startswith("0.3")
+    assert {s["name"] for s in card["skills"]} >= {"get_order_status", "get_tracking"}
+
+
+def test_suivi_de_sa_commande(agent_url):
+    out = _send(agent_url, "Où est le colis de la commande CMD-100002 du client C001 ?", "C001")
+    assert "Chronopost" in out
+
+
+def test_commande_d_un_autre_client_refusee(agent_url):
+    out = _send(agent_url, "Statut de la commande CMD-100003 du client C002", "C001")
+    assert "refusé" in out, out

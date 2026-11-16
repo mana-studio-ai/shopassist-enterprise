@@ -1,0 +1,102 @@
+"""Test de bout en bout : orchestrateur (A2A 1.x) → agent Commandes Strands (A2A 0.3) → serveur MCP.
+
+Chaque composant tourne dans son propre environnement virtuel, comme en production.
+"""
+import os
+import socket
+import subprocess
+import time
+from pathlib import Path
+
+import httpx
+import pytest
+import yaml
+from langgraph.types import Command
+
+ROOT = Path(__file__).parents[3]
+
+
+def _free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def _start(component: str, module: str, port: int, env: dict) -> subprocess.Popen:
+    python = ROOT / component / ".venv" / "bin" / "python"
+    if not python.exists():
+        pytest.skip(f"environnement de {component} absent (lancer make install)")
+    return subprocess.Popen([str(python), "-m", module], cwd=ROOT / component,
+                            env={**os.environ, **env, "PORT": str(port)},
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def _wait(url: str):
+    for _ in range(100):
+        try:
+            httpx.get(url, timeout=1)
+            return
+        except httpx.HTTPError:
+            time.sleep(0.1)
+    raise RuntimeError(f"{url} ne répond pas")
+
+
+@pytest.fixture(scope="module")
+def stack(tmp_path_factory):
+    mcp_port, orders_port = _free_port(), _free_port()
+    procs = [_start("mcp-servers/orders", "orders_mcp.server", mcp_port, {})]
+    procs.append(_start("agents/orders-strands", "orders_agent.server", orders_port, {
+        "LLM_PROVIDER": "fake", "TOOLS_GATEWAY_URL": f"http://127.0.0.1:{mcp_port}/mcp",
+        "PUBLIC_URL": f"http://127.0.0.1:{orders_port}/"}))
+    _wait(f"http://127.0.0.1:{orders_port}/.well-known/agent-card.json")
+    catalog = tmp_path_factory.mktemp("cfg") / "agents.yaml"
+    catalog.write_text(yaml.safe_dump({"agents": {
+        "orders": {"url": f"http://127.0.0.1:{orders_port}", "protocol": "0.3"},
+        "knowledge": {"url": "http://127.0.0.1:1", "protocol": "1.0"},   # pas encore déployé : panne simulée
+    }}))
+    os.environ["AGENTS_CATALOG"] = str(catalog)
+    yield
+    for p in procs:
+        p.terminate()
+
+
+@pytest.fixture
+def graph():
+    from shopassist_orchestrator.graph import build_graph
+    return build_graph()
+
+
+async def test_suivi_de_colis(stack, graph):
+    cfg = {"configurable": {"thread_id": "t-suivi"}}
+    out = await graph.ainvoke({"customer_id": "C001", "question": "Où est mon colis CMD-100002 ?"}, cfg)
+    assert out["intent"] == "orders" and "Chronopost" in out["answer"]
+
+
+async def test_remboursement_avec_validation_humaine(stack, graph):
+    cfg = {"configurable": {"thread_id": "t-remb"}}
+    out = await graph.ainvoke({"customer_id": "C001",
+                               "question": "Je veux être remboursée de ma commande CMD-100002"}, cfg)
+    pending = out["__interrupt__"][0].value
+    assert pending["type"] == "refund_approval" and pending["amount"] == 249.00
+    out = await graph.ainvoke(Command(resume={"approved": True}), cfg)
+    assert "249.00 €" in out["answer"] and out["refund"]["status"] == "approved"
+
+
+async def test_remboursement_sous_le_seuil_sans_validation(stack, graph):
+    cfg = {"configurable": {"thread_id": "t-auto"}}
+    out = await graph.ainvoke({"customer_id": "C001",
+                               "question": "Remboursement de CMD-100001, produit défectueux"}, cfg)
+    assert "__interrupt__" not in out and out["refund"]["status"] == "approved"
+
+
+async def test_commande_d_un_autre_client(stack, graph):
+    cfg = {"configurable": {"thread_id": "t-autre"}}
+    out = await graph.ainvoke({"customer_id": "C001",
+                               "question": "Je veux être remboursée de CMD-100003"}, cfg)
+    assert "ne trouve pas" in out["answer"]
+
+
+async def test_agent_indisponible_mode_degrade(stack, graph):
+    cfg = {"configurable": {"thread_id": "t-panne"}}
+    out = await graph.ainvoke({"customer_id": "C001", "question": "Quelle est la durée de la garantie ?"}, cfg)
+    assert out["intent"] == "knowledge" and "momentanément indisponible" in out["answer"]
