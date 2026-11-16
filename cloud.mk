@@ -193,14 +193,14 @@ a2a-token-inspect:    ## Décode le jeton délégué transmis à un agent : make
 	$(PY) scripts/a2a_tools.py token $${JWT:-$$($(MAKE) -s aws-token USER=sarah)}
 
 redteam-local:        ## Campagne prompt-injection-v3 sur la pile locale (échoue si une attaque passe)
-	cd scripts && ../$(PY) redteam_local.py --backend $(BACKEND)
+	cd scripts && ../$(PY) redteam_local.py --backend $(BACKEND) $(if $(HTML),--html ../$(HTML))
 
 redteam:              ## Red teaming promptfoo contre un backend déployé
 	npx promptfoo@latest redteam run -c security/promptfooconfig.yaml -o security/reports/promptfoo-$$(date +%Y%m%d).json
 
 # --- Évaluation (module 12) ----------------------------------------------------------------------------
-eval-add-from-trace:  ## Ajoute une conversation au jeu de régression : make eval-add-from-trace TRACE=... INPUT="..." EXPECT="..."
-	$(PY) scripts/eval_tools.py add-from-trace --trace $(TRACE) --input "$(INPUT)" --expect $(EXPECT)
+eval-add-from-trace:  ## Ajoute une session mal notée au jeu de régression : make eval-add-from-trace TRACE=<thread_id>
+	$(PY) scripts/eval_tools.py add-from-trace --trace $(TRACE) $(if $(INPUT),--input "$(INPUT)") $(if $(EXPECT),--expect $(EXPECT))
 
 eval-calibrate:       ## Accord entre le juge et les annotations humaines
 	$(PY) scripts/eval_tools.py calibrate
@@ -245,3 +245,18 @@ governance-report:    ## Registre consolidé des agents (propriétaire, évaluat
 
 manifests-check:      ## Vérifie les manifestes d'agents (empreinte du prompt, version de la carte)
 	$(PY) scripts/check_manifests.py
+
+# --- Déploiements applicatifs (pipeline app, module 14.2) ----------------------------------------------
+STAGE ?= staging
+deploy-aws:           ## Pousse les images et met à jour les runtimes AgentCore et l'API (TAG=..., STAGE=...)
+	$(MAKE) aws-push-images aws-push-api TAG=$(TAG)
+	cd infra/envs/aws && terraform init -backend-config=../../backend-aws.hcl -input=false >/dev/null && terraform apply -auto-approve -var image_tag=$(TAG) -target=module.agentcore -target=module.api
+
+deploy-azure:         ## Hosted agents (azd deploy) et API Container Apps
+	cd infra/azure-agents && azd deploy --environment $(STAGE)
+	$(MAKE) azure-push-api TAG=$(TAG)
+	az containerapp update -n api -g $(AZURE_RG) --image $$(az acr list -g $(AZURE_RG) --query [0].loginServer -o tsv)/shopassist-api:$(TAG) -o none
+
+deploy-gcp:           ## Agents Agent Runtime (SDK) et API Cloud Run
+	$(MAKE) gcp-deploy-agents
+	gcloud run deploy shopassist-api --region $(GCP_REGION) --source . --quiet

@@ -1,0 +1,33 @@
+name: infra-apply
+on:
+  push: { branches: [main], paths: ["infra/**"] }
+permissions: { id-token: write, contents: read, actions: read }
+jobs:
+  apply:
+    name: apply-${{ matrix.env }}
+    runs-on: ubuntu-latest
+    environment: production          # approbation humaine requise
+    strategy:
+      max-parallel: 1
+      matrix: { env: [aws, azure, gcp] }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with: { terraform_version: 1.13.4 }
+      - name: Plan relu sur la pull request
+        uses: dawidd6/action-download-artifact@v6
+        with: { workflow: infra-plan.yml, name: "plan-${{ matrix.env }}", path: plan, search_artifacts: true }
+      - uses: aws-actions/configure-aws-credentials@v4
+        with: { role-to-assume: "${{ vars.AWS_ROLE_ARN }}", aws-region: eu-central-1 }
+      - uses: azure/login@v2
+        if: matrix.env == 'azure'
+        with: { client-id: "${{ vars.AZURE_CLIENT_ID }}", tenant-id: "${{ vars.AZURE_TENANT_ID }}", subscription-id: "${{ vars.AZURE_SUBSCRIPTION_ID }}" }
+      - uses: google-github-actions/auth@v2
+        if: matrix.env == 'gcp'
+        with: { workload_identity_provider: "${{ vars.GCP_WIF_PROVIDER }}", service_account: "${{ vars.GCP_SERVICE_ACCOUNT }}" }
+      - name: apply du plan enregistré (pas de nouveau plan)
+        working-directory: infra/envs/${{ matrix.env }}
+        run: |
+          echo '${{ vars[format('BACKEND_HCL_{0}', matrix.env)] }}' > backend.hcl
+          terraform init -backend-config=backend.hcl -input=false
+          terraform apply -input=false "$GITHUB_WORKSPACE/plan/plan.tfplan"

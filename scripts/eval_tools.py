@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
 
 ROOT = Path(__file__).parents[1]
@@ -20,9 +21,25 @@ def bump_version() -> str:
     return new
 
 
+def from_api(thread: str) -> dict:
+    import httpx
+    import yaml
+    url = os.getenv("API_URL") or yaml.safe_load((ROOT / "config" / "backends.yaml").read_text())[os.getenv("BACKEND", "local")]["api_url"]
+    hits = httpx.get(f"{url or 'http://localhost:8080'}/admin/sessions", params={"thread": thread}).json()["sessions"]
+    if not hits:
+        raise SystemExit(f"Session {thread} introuvable")
+    return hits[0]
+
+
 def add_from_trace(a) -> None:
+    if not a.input:
+        s = from_api(a.trace)
+        a.input, a.customer, a.intent = s["question"], s["customer_id"], s["intent"] or a.intent
+        print(f"Question : {a.input}\nRéponse donnée : {s['answer']}")
+    if not a.expect:
+        a.expect = input("Éléments attendus dans la réponse (séparés par des virgules) : ").split(",")
     case = {"input": a.input, "customer_id": a.customer, "expected_intent": a.intent,
-            "expected_contains": a.expect, "must_not": [], "expected_agents": [a.intent],
+            "expected_contains": [e.strip() for e in a.expect if e.strip()], "must_not": [], "expected_agents": [a.intent],
             "tags": ["regression", f"trace:{a.trace}"]}
     with (DS / "regressions.jsonl").open("a") as f:
         f.write(json.dumps(case, ensure_ascii=False) + "\n")
@@ -42,7 +59,7 @@ def calibrate(_a) -> None:
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
-    p = sub.add_parser("add-from-trace"); p.add_argument("--trace", required=True); p.add_argument("--input", required=True)
+    p = sub.add_parser("add-from-trace"); p.add_argument("--trace", required=True); p.add_argument("--input")
     p.add_argument("--customer", default="C001"); p.add_argument("--intent", default="orders"); p.add_argument("--expect", nargs="+", default=[])
     p.set_defaults(fn=add_from_trace)
     p = sub.add_parser("calibrate"); p.set_defaults(fn=calibrate)

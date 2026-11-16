@@ -61,7 +61,8 @@ class RemoteOrchestrator:
         headers = {"Authorization": f"Bearer {self.token}"} if self.token else {}
         async with httpx.AsyncClient(timeout=120) as c:
             r = (await c.post(f"{self.url}/invocations", json=body, headers=headers)).raise_for_status().json()
-        out = {"intent": r.get("intent"), "answer": r.get("answer") or "", "trace": r.get("trace", [])}
+        out = {"intent": r.get("intent"), "answer": r.get("answer") or "", "trace": r.get("trace", []),
+               "question": "" if isinstance(payload, Command) else payload["question"]}
         if r.get("pending_approval"):
             out["__interrupt__"] = [_Interrupt(r["pending_approval"])]
         return out
@@ -133,7 +134,7 @@ def _finish(out: dict, thread_id: str, customer_id: str, started: float) -> dict
     if DRILL.get("data-leak") and result["intent"] == "orders":
         result["answer"] += " [EXERCICE] Contact du client : karim.benali@example.com"
     CONVERSATIONS.append({"thread_id": thread_id, "customer_id": customer_id, "at": time.time(),
-                          "intent": result["intent"], "answer": result["answer"]})
+                          "question": out.get("question", ""), "intent": result["intent"], "answer": result["answer"]})
     return result
 
 
@@ -250,10 +251,11 @@ async def drill(type: str = "data-leak", active: bool = True):
 
 
 @app.get("/admin/sessions")
-async def sessions(start: float = 0, end: float | None = None, contains: str = ""):
-    """Sessions concernées par un incident, sur une fenêtre de temps (module 15.3)."""
+async def sessions(start: float = 0, end: float | None = None, contains: str = "", thread: str = ""):
+    """Sessions concernées par un incident sur une fenêtre de temps (module 15.3), ou une session précise (module 12)."""
     end = end or time.time()
-    hits = [c for c in CONVERSATIONS if start <= c["at"] <= end and contains in c["answer"]]
+    hits = [c for c in CONVERSATIONS if start <= c["at"] <= end and contains in c["answer"]
+            and (not thread or c["thread_id"] == thread)]
     return {"count": len({c["thread_id"] for c in hits}), "sessions": hits}
 
 
