@@ -9,3 +9,4 @@ output "console_deployment_token" {
   value     = module.console.deployment_token
   sensitive = true
 }
+output "foundry_project_id" { value = module.foundry.project_id }

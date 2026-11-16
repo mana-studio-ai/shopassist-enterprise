@@ -1,0 +1,4 @@
+# Prix indicatifs par million de tokens (EUR), à mettre à jour depuis les pages tarifaires au tournage.
+models:
+  main:  { in: 2.80, out: 14.00, cache_factor: 0.10 }
+  small: { in: 0.10, out: 0.40, cache_factor: 0.25 }

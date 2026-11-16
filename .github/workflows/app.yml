@@ -1,0 +1,56 @@
+name: app
+on:
+  pull_request:
+  push: { branches: [main] }
+permissions: { id-token: write, contents: read, pull-requests: write }
+jobs:
+  lint-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: make install && make test
+  eval:
+    needs: lint-test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: make install && make eval BACKEND=local
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: eval-report, path: evals/reports/ }
+  redteam:
+    needs: lint-test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: make install && make redteam-local
+  build:
+    needs: [eval, redteam]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        component: [mcp-servers/orders, agents/orders-strands, agents/knowledge-adk, agents/refund-maf, agents/analyst, core/orchestrator, api, console]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/build-push-action@v6
+        with: { context: ., file: "${{ matrix.component }}/Dockerfile", push: false, tags: "shopassist/${{ strategy.job-index }}:${{ github.sha }}" }
+      - uses: aquasecurity/trivy-action@0.28.0
+        with: { image-ref: "shopassist/${{ strategy.job-index }}:${{ github.sha }}", severity: "CRITICAL,HIGH", exit-code: "1" }
+  deploy-staging:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: staging
+    strategy: { matrix: { cloud: [aws, azure, gcp] } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: echo "Déploiement ${{ matrix.cloud }} (images signées avec cosign, cf. module 14.2)"
+  deploy-production:
+    needs: deploy-staging
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - run: echo "Approbation humaine requise par l'environnement production"

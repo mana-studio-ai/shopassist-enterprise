@@ -1,0 +1,16 @@
+<!-- Exercice de chaos (module 7.5) : la passerelle renvoie 503 pour le déploiement MODEL, ce qui déclenche la bascule -->
+<policies>
+  <inbound>
+    <base />
+    <choose>
+      <when condition="@(context.Request.MatchedParameters.GetValueOrDefault(&quot;deployment-id&quot;, &quot;&quot;) == &quot;MODEL&quot;)">
+        <return-response>
+          <set-status code="503" reason="Service Unavailable (exercice de chaos)" />
+        </return-response>
+      </when>
+    </choose>
+  </inbound>
+  <backend><base /></backend>
+  <outbound><base /></outbound>
+  <on-error><base /></on-error>
+</policies>

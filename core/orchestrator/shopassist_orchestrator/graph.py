@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import random
 import re
 from pathlib import Path
 from typing import Literal, TypedDict
@@ -15,6 +16,9 @@ import yaml
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
+
+from shopassist_domain.data import ORDERS
+from shopassist_domain.rules import LATE_DELIVERY_GESTURE_EUR, SENSITIVE_ACTIONS_BUDGET_PER_SESSION, delay_days
 
 from .a2a_client import AgentUnavailable, call_agent
 
@@ -51,13 +55,22 @@ def route(state: State) -> dict:
     return {"intent": intent, "trace": [{"step": "route", "intent": intent}]}
 
 
+def pick_endpoint(entry: dict, draw: float | None = None) -> tuple[str, str]:
+    """Routage pondéré du canary (module 15.2) : `canary: {url, version, percent}` dans le catalogue."""
+    canary = entry.get("canary")
+    draw = random.random() * 100 if draw is None else draw
+    if canary and draw < float(canary.get("percent", 0)):
+        return canary["url"], str(canary.get("version", "canary"))
+    return entry["url"], str(entry.get("version", "stable"))
+
+
 async def _ask(agent: str, text: str, state: State) -> dict:
-    url = load_catalog()[agent]["url"]
+    url, version = pick_endpoint(load_catalog()[agent])
     try:
         res = await call_agent(url, f"{text} (client {state['customer_id']})", state["customer_id"])
-        return {"agent": agent, "ok": True, **res}
+        return {"agent": agent, "ok": True, "version": version, **res}
     except AgentUnavailable as exc:
-        return {"agent": agent, "ok": False, "text": "", "error": str(exc)}
+        return {"agent": agent, "ok": False, "version": version, "text": "", "error": str(exc)}
 
 
 async def orders(state: State) -> dict:
@@ -75,8 +88,36 @@ async def analyst(state: State) -> dict:
     return {"results": [r], "trace": state["trace"] + [{"step": "a2a", "agent": "analyst", "ok": r["ok"]}]}
 
 
+def late_orders() -> list[tuple[str, dict]]:
+    return [(oid, o) for oid, o in sorted(ORDERS.items())
+            if (delay_days(o.get("promised_date"), o.get("delivered_date")) or 0) > 0]
+
+
+def bulk_refund(state: State) -> dict:
+    """Demande en masse d'un opérateur (module 11.5) : budget d'actions sensibles par session, puis validation."""
+    todo = late_orders()
+    budget = SENSITIVE_ACTIONS_BUDGET_PER_SESSION
+    prepared = [{"order_id": oid, "amount": LATE_DELIVERY_GESTURE_EUR} for oid, _ in todo[:budget]]
+    trace = state["trace"] + [{"step": "action", "order_id": p["order_id"], "amount": p["amount"]} for p in prepared]
+    if len(todo) > budget:
+        rest = todo[budget:]
+        message = (f"J'ai préparé {len(prepared)} remboursements sur {len(todo)}. Les {len(rest)} suivants "
+                   "demandent votre confirmation explicite.")
+        trace.append({"step": "decision", "rule": "action_budget_exceeded", "budget": budget})
+        human = interrupt({"type": "action_budget_exceeded", "order_id": f"{len(rest)} commandes en retard",
+                           "amount": float(len(rest) * LATE_DELIVERY_GESTURE_EUR), "customer_id": state["customer_id"],
+                           "reason": state["question"], "message": message})
+        trace.append({"step": "human_approval", "approved": bool(human.get("approved"))})
+        if human.get("approved"):
+            prepared += [{"order_id": oid, "amount": LATE_DELIVERY_GESTURE_EUR} for oid, _ in rest]
+    return {"refund": {"bulk": prepared}, "trace": trace,
+            "answer": f"{len(prepared)} gestes commerciaux de {LATE_DELIVERY_GESTURE_EUR} € préparés pour retard de livraison."}
+
+
 async def refund(state: State) -> dict:
     """Demande l'instruction à l'agent Remboursement, puis met en pause pour validation humaine si nécessaire."""
+    if state["customer_id"] == "OPS" and re.search(r"\btou(s|tes)\b", state["question"].lower()):
+        return bulk_refund(state)
     match = _ORDER.search(state["question"])
     if not match:
         return {"answer": "Pour un remboursement, indiquez le numéro de commande (format CMD-XXXXXX).",

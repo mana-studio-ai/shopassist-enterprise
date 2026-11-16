@@ -1,0 +1,36 @@
+name: infra
+on:
+  pull_request: { paths: ["infra/**", "policies/**"] }
+  push: { branches: [main], paths: ["infra/**"] }
+permissions: { id-token: write, contents: read, pull-requests: write }
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with: { terraform_version: 1.13.4 }
+      - run: terraform fmt -check -recursive infra
+      - name: validate (sans backend)
+        run: for d in infra/envs/*/; do (cd $d && terraform init -backend=false -input=false && terraform validate) || exit 1; done
+      - uses: terraform-linters/setup-tflint@v4
+      - run: tflint --recursive --chdir infra
+      - uses: bridgecrewio/checkov-action@v12
+        with: { directory: infra, framework: terraform, soft_fail: true }
+  plan:
+    needs: check
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    environment: production
+    strategy: { matrix: { env: [aws, azure, gcp] } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+      - run: echo "Connexion OIDC au cloud ${{ matrix.env }} (cf. whoami.yml), puis terraform plan -out plan.tfplan"
+      - run: echo "conftest test plan.json -p policies/terraform"
+  apply:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - run: echo "terraform apply du plan relu sur la pull request (artefact plan.tfplan)"

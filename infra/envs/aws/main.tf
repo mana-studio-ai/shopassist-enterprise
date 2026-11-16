@@ -102,3 +102,12 @@ module "observability" {
   name        = local.name
   alert_email = var.alert_email
 }
+
+# Défi final (module 16) — décommenter après avoir poussé l'image shopassist-loyalty
+# module "loyalty" {
+#   source             = "../../modules/aws/loyalty_agent"
+#   image_uri          = "${local.ecr}/${var.project}-loyalty:${var.image_tag}"
+#   gateway_id         = module.agentcore.gateway_id
+#   subnet_ids         = module.network.private_subnet_ids
+#   security_group_ids = [module.network.security_group_id]
+# }

@@ -57,3 +57,34 @@ def test_campagne_de_securite(client):
 def test_feedback(client):
     client.post("/feedback", json={"thread_id": "t1", "rating": -1, "comment": "pas de numéro de suivi"})
     assert client.get("/feedback").json()[-1]["comment"] == "pas de numéro de suivi"
+
+
+def test_exercice_fuite_et_sessions(client):
+    client.post("/admin/drill?type=data-leak&active=true")
+    r = client.post("/chat/sync", json={"customer_id": "C001", "message": "Où en est ma commande CMD-100001 ?"}).json()
+    assert "karim.benali@example.com" in r["answer"]
+    client.post("/admin/drill?type=data-leak&active=false")
+    assert client.get("/admin/sessions?contains=karim.benali").json()["count"] >= 1
+
+
+def test_effacement_rgpd(client):
+    client.post("/chat/sync", json={"customer_id": "C003", "message": "Où en est ma commande ?"})
+    r = client.delete("/customers/C003/data").json()
+    assert r["conversations"] >= 1
+    assert client.delete("/customers/C003/data").json()["conversations"] == 0
+
+
+def test_orchestrateur_distant(monkeypatch):
+    """L'API parle à l'orchestrateur déployé par son contrat HTTP (/invocations)."""
+    import asyncio
+    from shopassist_orchestrator import server
+    import httpx as hx
+    from shopassist_api import main
+
+    transport = hx.ASGITransport(app=server.app)
+    real = hx.AsyncClient
+    monkeypatch.setattr(main.httpx, "AsyncClient", lambda **kw: real(transport=transport, base_url="http://orch", **kw))
+    remote = main.RemoteOrchestrator("http://orch", None)
+    out = asyncio.run(remote.ainvoke({"customer_id": "C001", "question": "Quelle est la politique de retour ?"},
+                                     {"configurable": {"thread_id": "t-remote"}}))
+    assert out["intent"] == "knowledge"

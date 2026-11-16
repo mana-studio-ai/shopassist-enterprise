@@ -17,7 +17,8 @@ AGENTS = {"knowledge": "agents/knowledge-adk", "orders": "agents/orders-strands"
 ap = argparse.ArgumentParser()
 ap.add_argument("--project", default=os.getenv("GOOGLE_CLOUD_PROJECT"))
 ap.add_argument("--region", default=os.getenv("GOOGLE_CLOUD_LOCATION", "europe-west1"))
-ap.add_argument("--staging-bucket", required=True)
+ap.add_argument("--staging-bucket", default=os.getenv("GCP_STAGING_BUCKET"))
+ap.add_argument("--min-instances", type=int, default=1, help="0 = pause (module 8)")
 ap.add_argument("--only", nargs="*", default=list(AGENTS))
 args = ap.parse_args()
 
@@ -29,5 +30,7 @@ for name in args.only:
         config={"display_name": name, "staging_bucket": f"gs://{args.staging_bucket}",
                 "source_packages": [str(folder), str(ROOT / "core" / "domain")],
                 "requirements_file": str(folder / "pyproject.toml"),
-                "env_vars": {"LLM_PROVIDER": "gemini", "CLOUD": "gcp"}})
+                "env_vars": {"LLM_PROVIDER": "gemini", "CLOUD": "gcp",
+                             **({"AGENT_GATEWAY_URL": os.environ["AGENT_GATEWAY_URL"]} if os.getenv("AGENT_GATEWAY_URL") else {})},
+                "min_instances": args.min_instances})
     print(f"   {agent.api_resource.name}")

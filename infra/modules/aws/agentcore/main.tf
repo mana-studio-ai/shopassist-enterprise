@@ -192,6 +192,7 @@ resource "aws_bedrockagentcore_code_interpreter" "analyst" {
 output "runtime_arns" { value = { for k, r in aws_bedrockagentcore_agent_runtime.this : k => r.agent_runtime_arn } }
 output "gateway_url" { value = aws_bedrockagentcore_gateway.tools.gateway_url }
 output "gateway_arn" { value = aws_bedrockagentcore_gateway.tools.gateway_arn }
+output "gateway_id" { value = aws_bedrockagentcore_gateway.tools.gateway_id }
 output "memory_id" { value = aws_bedrockagentcore_memory.this.id }
 output "code_interpreter_id" { value = aws_bedrockagentcore_code_interpreter.analyst.code_interpreter_id }
 output "cognito_user_pool_id" { value = aws_cognito_user_pool.customers.id }

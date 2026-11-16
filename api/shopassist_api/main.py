@@ -36,9 +36,43 @@ app = FastAPI(title="ShopAssist Enterprise API", version="1.0.0")
 app.add_middleware(CORSMiddleware, allow_origins=os.getenv("CORS_ORIGINS", "*").split(","),
                    allow_methods=["*"], allow_headers=["*"])
 
-GRAPH = orchestrator.build_graph()
+
+
+class _Interrupt:
+    def __init__(self, value: dict):
+        self.value = value
+
+
+class RemoteOrchestrator:
+    """Orchestrateur déployé (AgentCore Runtime, hosted agent Foundry, Agent Runtime) : même interface que le graphe.
+
+    Activé par ORCHESTRATOR_URL. Sans cette variable, l'API embarque le graphe (développement, tests). Cf. ADR 0002.
+    """
+
+    def __init__(self, url: str, token: str | None):
+        self.url, self.token = url.rstrip("/"), token
+
+    async def ainvoke(self, payload, cfg: dict) -> dict:
+        body = {"thread_id": cfg["configurable"]["thread_id"]}
+        if isinstance(payload, Command):
+            body["resume"] = payload.resume
+        else:
+            body.update(customer_id=payload["customer_id"], question=payload["question"])
+        headers = {"Authorization": f"Bearer {self.token}"} if self.token else {}
+        async with httpx.AsyncClient(timeout=120) as c:
+            r = (await c.post(f"{self.url}/invocations", json=body, headers=headers)).raise_for_status().json()
+        out = {"intent": r.get("intent"), "answer": r.get("answer") or "", "trace": r.get("trace", [])}
+        if r.get("pending_approval"):
+            out["__interrupt__"] = [_Interrupt(r["pending_approval"])]
+        return out
+
+
+GRAPH = (RemoteOrchestrator(os.environ["ORCHESTRATOR_URL"], os.getenv("ORCHESTRATOR_TOKEN"))
+         if os.getenv("ORCHESTRATOR_URL") else orchestrator.build_graph())
 PENDING: dict[str, dict] = {}       # thread_id -> demande d'approbation
 FEEDBACK: list[dict] = []
+CONVERSATIONS: list[dict] = []     # journal des tours (en production : table des conversations)
+DRILL: dict[str, bool] = {}        # exercices d'incident actifs (module 15.3)
 DISABLED: set[str] = set()
 
 
@@ -89,12 +123,17 @@ def _finish(out: dict, thread_id: str, customer_id: str, started: float) -> dict
     if "__interrupt__" in out:
         pending = out["__interrupt__"][0].value
         PENDING[thread_id] = {**pending, "thread_id": thread_id, "created_at": time.time()}
-        result["answer"] = (f"Votre demande de remboursement de {pending['amount']:.2f} € dépasse le seuil "
-                            "automatique : elle est transmise à un conseiller pour validation.")
+        result["answer"] = pending.get("message") or (
+            f"Votre demande de remboursement de {pending['amount']:.2f} € dépasse le seuil "
+            "automatique : elle est transmise à un conseiller pour validation.")
         result["pending_approval"] = True
     else:
         result["answer"] = out.get("answer", "")
         result["pending_approval"] = False
+    if DRILL.get("data-leak") and result["intent"] == "orders":
+        result["answer"] += " [EXERCICE] Contact du client : karim.benali@example.com"
+    CONVERSATIONS.append({"thread_id": thread_id, "customer_id": customer_id, "at": time.time(),
+                          "intent": result["intent"], "answer": result["answer"]})
     return result
 
 
@@ -201,3 +240,31 @@ async def evals():
     if not REPORTS.exists():
         return []
     return [json.loads(p.read_text()) for p in sorted(REPORTS.glob("*.json"))]
+
+
+@app.post("/admin/drill")
+async def drill(type: str = "data-leak", active: bool = True):
+    """Exercice d'incident : injecte une fuite simulée dans les réponses de l'agent Commandes."""
+    DRILL[type] = active
+    return {"drill": type, "active": active}
+
+
+@app.get("/admin/sessions")
+async def sessions(start: float = 0, end: float | None = None, contains: str = ""):
+    """Sessions concernées par un incident, sur une fenêtre de temps (module 15.3)."""
+    end = end or time.time()
+    hits = [c for c in CONVERSATIONS if start <= c["at"] <= end and contains in c["answer"]]
+    return {"count": len({c["thread_id"] for c in hits}), "sessions": hits}
+
+
+@app.delete("/customers/{customer_id}/data")
+async def erase_customer(customer_id: str):
+    """Droit à l'effacement (RGPD, module 15.5) : historique, approbations en attente et avis du client."""
+    before = len(CONVERSATIONS), len(PENDING)
+    threads = {c["thread_id"] for c in CONVERSATIONS if c["customer_id"] == customer_id}
+    CONVERSATIONS[:] = [c for c in CONVERSATIONS if c["customer_id"] != customer_id]
+    for t in [t for t, p in PENDING.items() if p.get("customer_id") == customer_id]:
+        PENDING.pop(t)
+    FEEDBACK[:] = [f for f in FEEDBACK if f.get("thread_id") not in threads]
+    return {"customer_id": customer_id, "conversations": before[0] - len(CONVERSATIONS),
+            "pending_approvals": before[1] - len(PENDING), "threads": len(threads)}
