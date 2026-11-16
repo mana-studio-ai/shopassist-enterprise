@@ -1,0 +1,13 @@
+openapi: 3.0.3
+info: { title: API transporteur (fictive), version: 1.0.0 }
+servers: [{ url: "https://carrier.example.com" }]
+paths:
+  /shipments/{tracking}:
+    get:
+      operationId: getShipment
+      summary: Statut détaillé d'un colis chez le transporteur
+      parameters: [{ name: tracking, in: path, required: true, schema: { type: string } }]
+      responses: { "200": { description: Statut du colis } }
+components:
+  securitySchemes: { apiKey: { type: apiKey, in: header, name: x-api-key } }
+security: [{ apiKey: [] }]

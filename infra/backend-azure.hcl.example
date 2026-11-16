@@ -1,0 +1,4 @@
+resource_group_name  = "rg-shopassist-tfstate"
+storage_account_name = "shopassisttfXXXXXX"
+container_name       = "tfstate"
+use_azuread_auth     = true
