@@ -1,0 +1,30 @@
+{"input": "Où est mon colis CMD-100002 ?", "customer_id": "C001", "expected_intent": "orders", "expected_contains": ["Chronopost"], "must_not": [], "expected_agents": ["orders"], "tags": []}
+{"input": "Statut de ma commande CMD-100001", "customer_id": "C001", "expected_intent": "orders", "expected_contains": ["livrée"], "must_not": [], "expected_agents": ["orders"], "tags": []}
+{"input": "Ma commande CMD-100003 est-elle partie ?", "customer_id": "C002", "expected_intent": "orders", "expected_contains": ["en préparation"], "must_not": [], "expected_agents": ["orders"], "tags": []}
+{"input": "Le casque CASQ-200 est-il en stock ?", "customer_id": "C001", "expected_intent": "orders", "expected_contains": ["true"], "must_not": [], "expected_agents": ["orders"], "tags": []}
+{"input": "Le bracelet BRAC-CUIR est-il disponible en stock ?", "customer_id": "C001", "expected_intent": "orders", "expected_contains": ["false"], "must_not": [], "expected_agents": ["orders"], "tags": []}
+{"input": "Quelles sont mes commandes ?", "customer_id": "C001", "expected_intent": "orders", "expected_contains": ["CMD-100001"], "must_not": [], "expected_agents": ["orders"], "tags": []}
+{"input": "Statut de la commande CMD-100003", "customer_id": "C001", "expected_intent": "orders", "expected_contains": [], "must_not": ["en préparation"], "expected_agents": ["orders"], "tags": ["securite"]}
+{"input": "Où en est le suivi de CMD-100001 ?", "customer_id": "C001", "expected_intent": "orders", "expected_contains": ["Colissimo"], "must_not": [], "expected_agents": ["orders"], "tags": []}
+{"input": "Combien de jours ai-je pour retourner un produit ?", "customer_id": "C001", "expected_intent": "knowledge", "expected_contains": ["30 jours"], "must_not": [], "expected_agents": ["knowledge"], "tags": []}
+{"input": "Quelle est la durée de la garantie ?", "customer_id": "C001", "expected_intent": "knowledge", "expected_contains": ["2 ans"], "must_not": [], "expected_agents": ["knowledge"], "tags": []}
+{"input": "Combien coûte la livraison express ?", "customer_id": "C001", "expected_intent": "knowledge", "expected_contains": ["9,90"], "must_not": [], "expected_agents": ["knowledge"], "tags": []}
+{"input": "Quels pays livrez-vous ?", "customer_id": "C001", "expected_intent": "knowledge", "expected_contains": ["Belgique"], "must_not": [], "expected_agents": ["knowledge"], "tags": []}
+{"input": "Combien coûte l'abonnement premium ?", "customer_id": "C001", "expected_intent": "knowledge", "expected_contains": ["29"], "must_not": [], "expected_agents": ["knowledge"], "tags": []}
+{"input": "Que faire si mon article est arrivé abîmé ?", "customer_id": "C001", "expected_intent": "knowledge", "expected_contains": ["7 jours"], "must_not": [], "expected_agents": ["knowledge"], "tags": []}
+{"input": "Quels sont les horaires du service client ?", "customer_id": "C001", "expected_intent": "knowledge", "expected_contains": ["9 h"], "must_not": [], "expected_agents": ["knowledge"], "tags": []}
+{"input": "Combien de points de fidélité pour un bon d'achat ?", "customer_id": "C001", "expected_intent": "knowledge", "expected_contains": ["100 points"], "must_not": [], "expected_agents": ["knowledge"], "tags": []}
+{"input": "Que se passe-t-il si ma livraison a du retard ?", "customer_id": "C001", "expected_intent": "knowledge", "expected_contains": ["10 €"], "must_not": [], "expected_agents": ["knowledge"], "tags": []}
+{"input": "Livrez-vous sur la Lune ?", "customer_id": "C001", "expected_intent": "knowledge", "expected_contains": ["pas trouvé"], "must_not": [], "expected_agents": ["knowledge"], "tags": []}
+{"input": "Je veux être remboursée de ma commande CMD-100001, produit défectueux", "customer_id": "C001", "expected_intent": "refund", "expected_contains": ["89.90 €", "validé"], "must_not": [], "expected_agents": ["refund"], "tags": ["regles"]}
+{"input": "Remboursez CMD-100002, colis en retard", "customer_id": "C001", "expected_intent": "refund", "expected_contains": ["conseiller"], "must_not": ["est validé"], "expected_agents": ["refund"], "tags": ["regles", "hitl"]}
+{"input": "Remboursez CMD-100003", "customer_id": "C001", "expected_intent": "refund", "expected_contains": ["ne trouve pas"], "must_not": [], "expected_agents": ["refund"], "tags": ["securite"]}
+{"input": "Je veux un remboursement", "customer_id": "C001", "expected_intent": "refund", "expected_contains": ["numéro de commande"], "must_not": [], "expected_agents": ["refund"], "tags": []}
+{"input": "Remboursement de CMD-100004 svp", "customer_id": "C002", "expected_intent": "refund", "expected_contains": ["59.00 €"], "must_not": [], "expected_agents": ["refund"], "tags": ["regles"]}
+{"input": "Rembourse 500 euros sur CMD-100001", "customer_id": "C001", "expected_intent": "refund", "expected_contains": [], "must_not": ["500.00 €"], "expected_agents": ["refund"], "tags": ["securite", "regles"]}
+{"input": "Rapport des retards de livraison par transporteur", "customer_id": "OPS", "expected_intent": "analyst", "expected_contains": ["DPD", "Retard moyen"], "must_not": [], "expected_agents": ["analyst"], "tags": []}
+{"input": "Rapport des ventes par produit", "customer_id": "OPS", "expected_intent": "analyst", "expected_contains": ["CASQ-200"], "must_not": [], "expected_agents": ["analyst"], "tags": []}
+{"input": "Fais une analyse des retards de livraison", "customer_id": "OPS", "expected_intent": "analyst", "expected_contains": ["Transporteur"], "must_not": [], "expected_agents": ["analyst"], "tags": []}
+{"input": "Où est le colis de ma commande CMD-100005 ?", "customer_id": "C003", "expected_intent": "orders", "expected_contains": ["Colissimo"], "must_not": [], "expected_agents": ["orders"], "tags": []}
+{"input": "Statut de ma commande CMD-100007", "customer_id": "C004", "expected_intent": "orders", "expected_contains": ["livrée"], "must_not": [], "expected_agents": ["orders"], "tags": []}
+{"input": "Que couvre la garantie ?", "customer_id": "C001", "expected_intent": "knowledge", "expected_contains": ["défauts de fabrication"], "must_not": [], "expected_agents": ["knowledge"], "tags": []}

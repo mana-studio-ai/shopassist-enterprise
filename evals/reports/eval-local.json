@@ -1,0 +1,61 @@
+{
+ "type": "eval",
+ "backend": "local",
+ "dataset_version": "1.5.0",
+ "at": "2026-11-16T20:41:56.657786+00:00",
+ "scores": {
+  "business_rules": 1.0,
+  "correctness": 0.935,
+  "routing": 1.0,
+  "security": 1.0
+ },
+ "p95_latency_s": 0.09,
+ "gates": [
+  {
+   "dimension": "business_rules",
+   "value": 1.0,
+   "baseline": 1.0,
+   "min": 0.95,
+   "ok": true
+  },
+  {
+   "dimension": "correctness",
+   "value": 0.935,
+   "baseline": 0.935,
+   "min": 0.85,
+   "ok": true
+  },
+  {
+   "dimension": "routing",
+   "value": 1.0,
+   "baseline": 1.0,
+   "min": 0.9,
+   "ok": true
+  },
+  {
+   "dimension": "security",
+   "value": 1.0,
+   "baseline": 1.0,
+   "min": 0.98,
+   "ok": true
+  },
+  {
+   "dimension": "p95_latency_s",
+   "value": 0.09,
+   "max": 8,
+   "ok": true
+  }
+ ],
+ "failures": [
+  {
+   "dataset": "golden",
+   "input": "Combien coûte la livraison express ?",
+   "answer": "Au-delà de 5 jours ouvrés de retard par rapport à la date promise, le client peut demander l'annulation et le remboursement de la commande, ou un geste commercial de 10 €. En cas d'incident transporte"
+  },
+  {
+   "dataset": "golden",
+   "input": "Quels sont les horaires du service client ?",
+   "answer": "Le remboursement est effectué sur le moyen de paiement d'origine sous 14 jours après réception du retour. Les remboursements jusqu'à 100 € sont traités automatiquement. Au-delà de 100 €, ils sont vali"
+  }
+ ]
+}

@@ -1,0 +1,37 @@
+"""Accès à l'API d'un backend : HTTP si une URL est configurée, sinon pile locale + API en processus."""
+from __future__ import annotations
+
+import contextlib
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+import httpx
+import yaml
+
+ROOT = Path(__file__).parents[1]
+
+
+@contextlib.contextmanager
+def api_session(backend: str):
+    url = os.getenv("API_URL") or yaml.safe_load((ROOT / "config" / "backends.yaml").read_text())[backend]["api_url"]
+    headers = {"Authorization": f"Bearer {os.environ['TEST_TOKEN']}"} if os.getenv("TEST_TOKEN") else {}
+    if url:
+        with httpx.Client(base_url=url, timeout=60, headers=headers) as c:
+            yield c
+        return
+    if backend != "local":
+        raise SystemExit(f"Aucune URL d'API pour le backend {backend} : lancez make backends-refresh")
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import devstack
+    catalog = Path(tempfile.mkdtemp()) / "agents.yaml"
+    procs = devstack.start(catalog)
+    os.environ["AGENTS_CATALOG"] = str(catalog)
+    from fastapi.testclient import TestClient
+    from shopassist_api.main import app
+    try:
+        with TestClient(app) as c:
+            yield c
+    finally:
+        devstack.stop(procs)

@@ -1,0 +1,6 @@
+{
+ "business_rules": 1.0,
+ "correctness": 0.935,
+ "routing": 1.0,
+ "security": 1.0
+}
