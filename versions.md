@@ -12,7 +12,7 @@ Relevées le 16/11/2026. Toute montée de version passe par une pull request et 
 | A2A (orchestrateur) | `a2a-sdk` | 1.3.0 |
 | API | `fastapi` | 0.163.1 |
 | CLI AgentCore | `@aws/agentcore` (npm) | 1.x (à figer au tournage) |
-| Terraform | `terraform` | ≥ 1.11 (verrou natif S3) |
+| Terraform | `terraform` | ≥ 1.11 (verrou natif S3), 1.17.2 en CI |
 
 > Note : MCP 2.x a renommé `FastMCP` en `MCPServer` (`from mcp.server.mcpserver import MCPServer`).
 
