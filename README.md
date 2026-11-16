@@ -59,7 +59,7 @@ Les commandes cloud (`aws-*`, `azure-*`, `gcp-*`, `mc-*`, exploitation, FinOps) 
 
 ## Suivre la formation
 
-Chaque module a son tag : `git checkout module-04` donne l'état du projet au début du module 4.
+Chaque module a son tag, qui fige la version du dépôt utilisée au tournage : `git checkout module-04`. Le dépôt est complet dès le module 0 (le code est fourni) ; seuls tes fichiers `.env`, `terraform.tfvars` et `infra/backend-*.hcl` évoluent au fil des modules.
 
 ## Règles de contenu
 
