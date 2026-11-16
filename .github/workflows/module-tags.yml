@@ -1,0 +1,17 @@
+name: module-tags
+on:
+  push: { branches: [main], paths: [".github/module-tags.txt"] }
+  workflow_dispatch:
+permissions: { contents: write }
+jobs:
+  tags:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - name: Créer les tags manquants (un tag existant n'est jamais déplacé)
+        run: |
+          for t in $(grep -v '^#' .github/module-tags.txt); do
+            if git ls-remote --exit-code --tags origin "refs/tags/$t" >/dev/null; then echo "existe : $t"
+            else git tag "$t" && git push origin "refs/tags/$t" && echo "créé : $t"; fi
+          done
