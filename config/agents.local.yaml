@@ -1,0 +1,18 @@
+# Catalogue des agents de l'orchestrateur (backend local). Voir docs/adr/0001 pour les versions de protocole.
+agents:
+  orders:
+    url: http://localhost:9001
+    protocol: "0.3"
+    auth: header-local
+  knowledge:
+    url: http://localhost:9002
+    protocol: "1.0"
+    auth: header-local
+  refund:
+    url: http://localhost:9003
+    protocol: "1.0"
+    auth: header-local
+  analyst:
+    url: http://localhost:9004
+    protocol: "1.0"
+    auth: header-local

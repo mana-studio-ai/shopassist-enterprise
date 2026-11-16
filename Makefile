@@ -1,10 +1,18 @@
-.PHONY: help test test-mcp up down
-help:            ## Liste des commandes
+.PHONY: help install test test-mcp test-orders test-orchestrator up down
+COMPONENTS = mcp-servers/orders agents/orders-strands core/orchestrator
+
+help:                 ## Liste des commandes
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk -F':.*?## ' '{printf "  %-22s %s\n", $$1, $$2}'
-test: test-mcp   ## Lance tous les tests
-test-mcp:        ## Tests du serveur MCP Commandes
-	cd mcp-servers/orders && uv run --extra test pytest -q
-up:              ## Lance tout le système en local
+install:              ## Crée un environnement Python par composant (cf. docs/adr/0001)
+	@for c in $(COMPONENTS); do echo "→ $$c"; (cd $$c && uv venv -q .venv && uv pip install -q --python .venv/bin/python -e ".[test]"); done
+test: test-mcp test-orders test-orchestrator  ## Lance tous les tests
+test-mcp:             ## Serveur MCP Commandes
+	cd mcp-servers/orders && .venv/bin/python -m pytest -q
+test-orders:          ## Agent Commandes (Strands, A2A 0.3)
+	cd agents/orders-strands && .venv/bin/python -m pytest -q
+test-orchestrator:    ## Orchestrateur, de bout en bout (A2A 1.x → 0.3 → MCP)
+	cd core/orchestrator && .venv/bin/python -m pytest -q
+up:                   ## Lance tout le système en local
 	docker compose up -d --build
-down:            ## Arrête le système local et supprime les volumes
+down:                 ## Arrête le système local et supprime les volumes
 	docker compose down -v
