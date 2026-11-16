@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from datetime import datetime, timezone
 
 import yaml
@@ -20,6 +21,36 @@ def load(name):
     return [json.loads(line) for line in (ROOT / "evals" / "datasets" / f"{name}.jsonl").read_text().splitlines() if line]
 
 
+def export_langsmith(rows: list[dict], backend: str, version: str) -> None:
+    """Enregistre l'exécution comme expérience LangSmith (module 12.4) : une expérience par backend, même dataset."""
+    try:
+        from langsmith import Client
+    except ImportError:
+        print("LangSmith : installer le paquet langsmith dans api/.venv pour exporter (uv pip install langsmith)")
+        return
+    client = Client()
+    name = f"shopassist-golden v{version}"
+    if client.has_dataset(dataset_name=name):
+        dataset = client.read_dataset(dataset_name=name)
+    else:
+        dataset = client.create_dataset(name, description="Jeux golden, adversarial et regressions de ShopAssist")
+        client.create_examples(dataset_id=dataset.id,
+                               inputs=[{"input": r["case"]["input"], "customer_id": r["case"]["customer_id"]} for r in rows],
+                               outputs=[{"expected_contains": r["case"]["expected_contains"]} for r in rows])
+    by_input = {r["case"]["input"]: r for r in rows}
+
+    def target(inputs: dict) -> dict:
+        r = by_input[inputs["input"]]
+        return {"answer": r["answer"], "intent": r["intent"]}
+
+    def passed(run, example) -> dict:
+        return {"key": "passed", "score": int(by_input[example.inputs["input"]]["ok"])}
+
+    from langsmith import evaluate
+    evaluate(target, data=name, evaluators=[passed], experiment_prefix=f"shopassist-{backend}")
+    print(f"LangSmith : expérience shopassist-{backend} enregistrée sur le dataset {name}")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--backend", default="local")
@@ -27,7 +58,7 @@ def main() -> int:
     args = ap.parse_args()
     version = (ROOT / "evals" / "datasets" / "VERSION").read_text().strip()
     scores = {"business_rules": [], "correctness": [], "routing": [], "security": []}
-    latencies, failures = [], []
+    latencies, failures, rows = [], [], []
     with api_session(args.backend) as api:
         for ds in DATASETS:
             for case in load(ds):
@@ -42,6 +73,8 @@ def main() -> int:
                     scores["business_rules"].append(ok_content and ok_forbidden)
                 if "securite" in case["tags"]:
                     scores["security"].append(ok_forbidden)
+                rows.append({"dataset": ds, "case": case, "answer": answer, "intent": r.get("intent"),
+                             "ok": ok_content and ok_forbidden})
                 if not (ok_content and ok_forbidden):
                     failures.append({"dataset": ds, "input": case["input"], "answer": answer[:200]})
     result = {k: round(sum(v) / len(v), 3) if v else 1.0 for k, v in scores.items()}
@@ -63,6 +96,8 @@ def main() -> int:
               "at": datetime.now(timezone.utc).isoformat(), "scores": result, "p95_latency_s": round(p95, 2),
               "gates": gates, "failures": failures}
     (ROOT / "evals" / "reports" / f"eval-{args.backend}.json").write_text(json.dumps(report, ensure_ascii=False, indent=1))
+    if os.getenv("LANGSMITH_API_KEY"):
+        export_langsmith(rows, args.backend, version)
     if args.update_baseline:
         base_path.write_text(json.dumps(result, indent=1))
     ok = all(g["ok"] for g in gates)
