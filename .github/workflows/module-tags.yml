@@ -9,9 +9,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with: { fetch-depth: 0 }
-      - name: Créer les tags manquants (un tag existant n'est jamais déplacé)
+      - name: Placer les tags de module sur ce commit
         run: |
           for t in $(grep -v '^#' .github/module-tags.txt); do
-            if git ls-remote --exit-code --tags origin "refs/tags/$t" >/dev/null; then echo "existe : $t"
-            else git tag "$t" && git push origin "refs/tags/$t" && echo "créé : $t"; fi
+            git tag -f "$t" && git push -f origin "refs/tags/$t" && echo "tag : $t → $(git rev-parse --short HEAD)"
           done
