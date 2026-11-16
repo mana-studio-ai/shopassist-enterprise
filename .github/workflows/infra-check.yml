@@ -1,0 +1,27 @@
+name: infra-check
+on:
+  push: { paths: ["infra/**", ".github/workflows/infra-check.yml"] }
+  workflow_dispatch:
+permissions: { contents: read }
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: { env: [sandbox, aws, azure, gcp, multicloud, cicd, observability] }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: hashicorp/setup-terraform@v4
+        with: { terraform_version: 1.17.2 }
+      - run: terraform fmt -check -recursive infra
+      - name: validate (sans backend ni identifiants)
+        working-directory: infra/envs/${{ matrix.env }}
+        run: terraform init -backend=false -input=false && terraform validate
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: terraform-linters/setup-tflint@v6
+      - run: tflint --init && tflint --recursive --chdir infra --format compact || true
+      - uses: bridgecrewio/checkov-action@v12
+        with: { directory: infra, framework: terraform, soft_fail: true, quiet: true }
