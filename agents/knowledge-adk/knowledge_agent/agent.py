@@ -1,0 +1,98 @@
+"""Agent Connaissance : Google ADK. Répond sur les politiques et le catalogue, avec citation des sources.
+
+Recherche : base documentaire locale en mode local (docs/knowledge). En cloud, `search_knowledge` est branché sur
+Bedrock Knowledge Bases, Foundry IQ ou RAG Engine selon la variable KNOWLEDGE_BACKEND.
+"""
+from __future__ import annotations
+
+import os
+import re
+import unicodedata
+from pathlib import Path
+from typing import AsyncGenerator
+
+from google.adk.agents import LlmAgent
+from google.adk.models import BaseLlm
+from google.adk.models.llm_request import LlmRequest
+from google.adk.models.llm_response import LlmResponse
+from google.genai import types
+
+DOCS_DIR = Path(os.getenv("KNOWLEDGE_DIR", Path(__file__).parents[3] / "docs" / "knowledge"))
+_STOP = {"le", "la", "les", "un", "une", "des", "de", "du", "et", "a", "pour", "est", "quelle", "quel",
+         "combien", "je", "j", "ai", "mon", "ma", "mes", "en", "d", "l", "y", "il", "vous", "votre", "client",
+         "sur", "dans", "pas", "que", "qui", "avec", "par", "plus", "jours", "jour", "faire", "peux", "puis"}
+
+
+def _norm(text: str) -> list[str]:
+    text = unicodedata.normalize("NFD", text.lower())
+    text = "".join(c for c in text if unicodedata.category(c) != "Mn")
+    # Racinisation simple : les 6 premières lettres (« retourner » et « retour » se rejoignent).
+    return [w[:6] for w in re.findall(r"[a-z0-9]+", text) if w not in _STOP and len(w) > 2]
+
+
+def _sections() -> list[tuple[str, str, str]]:
+    out = []
+    for path in sorted(DOCS_DIR.glob("*.md")):
+        title, current = path.stem, []
+        for line in path.read_text(encoding="utf-8").splitlines() + ["## "]:
+            if line.startswith("#"):
+                if current:
+                    out.append((path.name, title, " ".join(current)))
+                title, current = line.lstrip("# ").strip(), []
+            elif line.strip():
+                current.append(line.strip())
+    return out
+
+
+def search_knowledge(query: str) -> dict:
+    """Recherche dans les politiques de la boutique et les fiches produits. Renvoie les extraits avec leur source."""
+    terms = set(_norm(query))
+    scored = []
+    for source, title, text in _sections():
+        words = _norm(title + " " + text)
+        score = sum(words.count(t) for t in terms) + 2 * sum(t in _norm(title) for t in terms)
+        if score:
+            scored.append((score, source, title, text))
+    scored.sort(reverse=True)
+    return {"results": [{"source": s, "section": t, "text": x} for _, s, t, x in scored[:3]]}
+
+
+class FakeKnowledgeLlm(BaseLlm):
+    """Modèle factice (LLM_PROVIDER=fake) : appelle search_knowledge puis répond en citant les sources."""
+
+    model: str = "fake-knowledge"
+
+    async def generate_content_async(self, llm_request: LlmRequest, stream: bool = False
+                                     ) -> AsyncGenerator[LlmResponse, None]:
+        last = llm_request.contents[-1]
+        responses = [p.function_response for p in last.parts or [] if p.function_response]
+        if responses:
+            results = responses[0].response.get("results", [])
+            if not results:
+                text = "Je n'ai pas trouvé cette information dans nos politiques. Un conseiller peut vous aider."
+            else:
+                text = " ".join(f"{r['text']} [source : {r['source']}]" for r in results[:2])
+            yield LlmResponse(content=types.Content(role="model", parts=[types.Part(text=text)]))
+            return
+        question = " ".join(p.text for p in last.parts or [] if p.text)
+        call = types.FunctionCall(name="search_knowledge", args={"query": question})
+        yield LlmResponse(content=types.Content(role="model", parts=[types.Part(function_call=call)]))
+
+
+def get_model():
+    provider = os.getenv("LLM_PROVIDER", "fake")
+    if provider == "fake":
+        return FakeKnowledgeLlm()
+    if provider == "gemini":
+        return os.getenv("GEMINI_MODEL_MAIN", "gemini-2.5-pro")
+    raise ValueError(f"LLM_PROVIDER non géré par l'agent Connaissance : {provider}")
+
+
+root_agent = LlmAgent(
+    name="knowledge",
+    description="Répond sur les politiques de la boutique (retours, livraison, garantie) et le catalogue, avec sources.",
+    model=get_model(),
+    instruction=("Tu es l'agent Connaissance de ShopAssist. Appelle toujours search_knowledge, réponds uniquement "
+                 "à partir des extraits trouvés et cite leur source. Si rien n'est trouvé, dis-le."),
+    tools=[search_knowledge],
+)
