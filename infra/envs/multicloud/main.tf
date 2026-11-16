@@ -77,7 +77,7 @@ resource "google_iam_workload_identity_pool" "aws" {
 }
 resource "google_iam_workload_identity_pool_provider" "aws" {
   workload_identity_pool_id          = google_iam_workload_identity_pool.aws.workload_identity_pool_id
-  workload_identity_pool_provider_id = "aws"
+  workload_identity_pool_provider_id = "aws-orchestrator"
   aws { account_id = data.aws_caller_identity.me.account_id }
   attribute_mapping = {
     "google.subject"     = "assertion.arn"
