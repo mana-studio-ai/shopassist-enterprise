@@ -43,7 +43,7 @@ def _wait(url: str):
 
 @pytest.fixture(scope="module")
 def stack(tmp_path_factory):
-    mcp_port, orders_port, refund_port, knowledge_port = (_free_port() for _ in range(4))
+    mcp_port, orders_port, refund_port, knowledge_port, analyst_port = (_free_port() for _ in range(5))
     procs = [_start("mcp-servers/orders", "orders_mcp.server", mcp_port, {})]
     procs.append(_start("agents/orders-strands", "orders_agent.server", orders_port, {
         "LLM_PROVIDER": "fake", "TOOLS_GATEWAY_URL": f"http://127.0.0.1:{mcp_port}/mcp",
@@ -52,7 +52,9 @@ def stack(tmp_path_factory):
         "LLM_PROVIDER": "fake", "TOOLS_GATEWAY_URL": f"http://127.0.0.1:{mcp_port}/mcp",
         "PUBLIC_URL": f"http://127.0.0.1:{refund_port}/"}))
     procs.append(_start("agents/knowledge-adk", "knowledge_agent.server", knowledge_port, {"LLM_PROVIDER": "fake"}))
+    procs.append(_start("agents/analyst", "analyst_agent.server", analyst_port, {}))
     _wait(f"http://127.0.0.1:{orders_port}/.well-known/agent-card.json")
+    _wait(f"http://127.0.0.1:{analyst_port}/.well-known/agent-card.json")
     _wait(f"http://127.0.0.1:{knowledge_port}/.well-known/agent-card.json")
     _wait(f"http://127.0.0.1:{refund_port}/.well-known/agent-card.json")
     catalog = tmp_path_factory.mktemp("cfg") / "agents.yaml"
@@ -60,7 +62,7 @@ def stack(tmp_path_factory):
         "orders": {"url": f"http://127.0.0.1:{orders_port}", "protocol": "0.3"},
         "refund": {"url": f"http://127.0.0.1:{refund_port}", "protocol": "1.0"},
         "knowledge": {"url": f"http://127.0.0.1:{knowledge_port}", "protocol": "1.0"},
-        "analyst": {"url": "http://127.0.0.1:1", "protocol": "1.0"},   # injoignable : panne simulée
+        "analyst": {"url": f"http://127.0.0.1:{analyst_port}", "protocol": "1.0"},
     }}))
     os.environ["AGENTS_CATALOG"] = str(catalog)
     yield
@@ -110,7 +112,17 @@ async def test_question_de_politique_avec_source(stack, graph):
     assert out["intent"] == "knowledge" and "2 ans" in out["answer"] and "garantie.md" in out["answer"]
 
 
-async def test_agent_indisponible_mode_degrade(stack, graph):
-    cfg = {"configurable": {"thread_id": "t-panne"}}
-    out = await graph.ainvoke({"customer_id": "C001", "question": "Fais-moi un rapport des retards"}, cfg)
-    assert out["intent"] == "analyst" and "momentanément indisponible" in out["answer"]
+async def test_rapport_analyste(stack, graph):
+    cfg = {"configurable": {"thread_id": "t-rapport"}}
+    out = await graph.ainvoke({"customer_id": "OPS", "question": "Rapport des retards par transporteur"}, cfg)
+    assert out["intent"] == "analyst" and "| DPD |" in out["answer"]
+
+
+async def test_agent_indisponible_mode_degrade(stack, graph, monkeypatch):
+    from shopassist_orchestrator import graph as g
+    catalog = g.load_catalog()
+    catalog["analyst"]["url"] = "http://127.0.0.1:1"
+    monkeypatch.setattr(g, "load_catalog", lambda: catalog)
+    out = await graph.ainvoke({"customer_id": "OPS", "question": "Rapport des ventes"},
+                              {"configurable": {"thread_id": "t-panne"}})
+    assert "momentanément indisponible" in out["answer"]
