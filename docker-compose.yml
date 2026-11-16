@@ -1,0 +1,52 @@
+# Pile locale complète : docker compose up -d --build, puis http://localhost:3000
+x-agent-env: &agent-env
+  LLM_PROVIDER: ${LLM_PROVIDER:-fake}
+  TOOLS_GATEWAY_URL: http://mcp:8100/mcp
+  STRICT_IDENTITY: ${STRICT_IDENTITY:-true}
+  AWS_PROFILE: ${AWS_PROFILE:-}
+  AWS_REGION: ${AWS_REGION:-eu-central-1}
+  FOUNDRY_PROJECT_ENDPOINT: ${FOUNDRY_PROJECT_ENDPOINT:-}
+  GOOGLE_CLOUD_PROJECT: ${GOOGLE_CLOUD_PROJECT:-}
+  GOOGLE_CLOUD_LOCATION: ${GOOGLE_CLOUD_LOCATION:-europe-west1}
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
+services:
+  mcp:
+    build: { context: ., dockerfile: mcp-servers/orders/Dockerfile }
+    environment: { STRICT_IDENTITY: "${STRICT_IDENTITY:-true}" }
+    ports: ["8100:8100"]
+  orders:
+    build: { context: ., dockerfile: agents/orders-strands/Dockerfile }
+    environment: { <<: *agent-env, PUBLIC_URL: "http://orders:9001/" }
+    ports: ["9001:9001"]
+    depends_on: [mcp]
+  knowledge:
+    build: { context: ., dockerfile: agents/knowledge-adk/Dockerfile }
+    environment: { <<: *agent-env, PUBLIC_HOST: knowledge }
+    ports: ["9002:9002"]
+  refund:
+    build: { context: ., dockerfile: agents/refund-maf/Dockerfile }
+    environment: { <<: *agent-env, PUBLIC_URL: "http://refund:9003/" }
+    ports: ["9003:9003"]
+    depends_on: [mcp]
+  analyst:
+    build: { context: ., dockerfile: agents/analyst/Dockerfile }
+    environment: { PUBLIC_URL: "http://analyst:9004/" }
+    ports: ["9004:9004"]
+  api:
+    build: { context: ., dockerfile: api/Dockerfile }
+    environment: { CLOUD: local, CORS_ORIGINS: "http://localhost:3000" }
+    ports: ["8080:8080"]
+    depends_on: [orders, knowledge, refund, analyst]
+  console:
+    build: { context: ., dockerfile: console/Dockerfile }
+    ports: ["3000:80"]
+    depends_on: [api]
+  postgres:
+    image: postgres:16-alpine
+    environment: { POSTGRES_PASSWORD: shopassist, POSTGRES_DB: shopassist }
+    volumes: [pgdata:/var/lib/postgresql/data]
+  jaeger:
+    image: jaegertracing/all-in-one:1.62.0
+    ports: ["16686:16686", "4318:4318"]
+volumes:
+  pgdata:

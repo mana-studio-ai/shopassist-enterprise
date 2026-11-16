@@ -1,0 +1,22 @@
+:root { --bg: #0f1420; --panel: #171e2e; --line: #26304a; --text: #e6e9f0; --muted: #8a93a8; --accent: #4f8cff; --ko: #e5534b; }
+* { box-sizing: border-box; } body { margin: 0; font-family: system-ui, sans-serif; background: var(--bg); color: var(--text); }
+header { display: flex; align-items: center; gap: 16px; padding: 10px 20px; border-bottom: 1px solid var(--line); }
+header h1 { font-size: 18px; margin: 0 16px 0 0; } nav { display: flex; gap: 4px; flex: 1; }
+button { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 6px 12px; cursor: pointer; }
+button.active, .composer button { background: var(--accent); border-color: var(--accent); }
+select, input { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; }
+main { padding: 16px 20px; } .chat-layout { display: grid; grid-template-columns: 1fr 380px; gap: 16px; height: calc(100vh - 90px); }
+.chat { display: flex; flex-direction: column; background: var(--panel); border-radius: 10px; padding: 12px; }
+.notice { background: #1d2a45; border-radius: 6px; padding: 8px 12px; font-size: 13px; margin-bottom: 8px; } .notice a { color: var(--accent); }
+.toolbar { display: flex; gap: 8px; margin-bottom: 8px; } .messages { flex: 1; overflow: auto; display: flex; flex-direction: column; gap: 10px; }
+.msg.user { align-self: flex-end; } .msg .bubble { white-space: pre-wrap; max-width: 680px; padding: 10px 12px; border-radius: 10px; background: #22304d; }
+.msg.user .bubble { background: var(--accent); } .meta { font-size: 12px; color: var(--muted); margin-top: 4px; } .meta button { padding: 0 6px; margin-left: 6px; }
+.composer { display: flex; gap: 8px; margin-top: 8px; } .composer input { flex: 1; }
+.trace { background: var(--panel); border-radius: 10px; padding: 12px; overflow: auto; } .trace h3 { margin-top: 0; }
+.step { border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; margin-bottom: 6px; cursor: pointer; font-size: 13px; }
+.step.ko { border-color: var(--ko); } .step pre { font-size: 11px; white-space: pre-wrap; color: var(--muted); }
+.badge { font-size: 11px; padding: 1px 6px; border-radius: 4px; background: #33415e; margin-right: 4px; }
+.b-aws { background: #b36b00; } .b-azure { background: #0a64c8; } .b-gcp { background: #1e8e3e; } .b-local { background: #555; }
+.panel { background: var(--panel); border-radius: 10px; padding: 16px; } .card { border: 1px solid var(--line); border-radius: 8px; padding: 10px; margin: 8px 0; }
+.card button { margin-left: 6px; } table { border-collapse: collapse; margin: 10px 0; } td, th { border-bottom: 1px solid var(--line); padding: 6px 12px; text-align: left; }
+.muted { color: var(--muted); }

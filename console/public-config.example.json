@@ -1,0 +1,1 @@
+{ "backends": { "local": "http://localhost:8080" } }

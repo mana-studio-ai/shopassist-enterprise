@@ -1,0 +1,5 @@
+agents:
+  orders:    { url: "http://orders:9001", protocol: "0.3" }
+  knowledge: { url: "http://knowledge:9002", protocol: "1.0" }
+  refund:    { url: "http://refund:9003", protocol: "1.0" }
+  analyst:   { url: "http://analyst:9004", protocol: "1.0" }
