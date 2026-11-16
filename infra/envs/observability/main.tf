@@ -1,10 +1,6 @@
 # Grafana managé (Azure Managed Grafana) pour le tableau de bord unifié des trois clouds (module 13.2).
 # Les sources CloudWatch et Google Cloud Monitoring sont provisionnées par scripts/grafana_provision.py.
-terraform {
-  required_version = ">= 1.11"
-  required_providers { azurerm = { source = "hashicorp/azurerm", version = "~> 4.50" } }
-  backend "azurerm" { key = "envs/observability/terraform.tfstate" }
-}
+
 provider "azurerm" {
   features {}
 }

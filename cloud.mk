@@ -242,3 +242,6 @@ gdpr-erase:           ## Droit à l'effacement : make gdpr-erase CUSTOMER=C001
 
 governance-report:    ## Registre consolidé des agents (propriétaire, évaluations, revues d'accès)
 	$(PY) scripts/governance_report.py
+
+manifests-check:      ## Vérifie les manifestes d'agents (empreinte du prompt, version de la carte)
+	$(PY) scripts/check_manifests.py

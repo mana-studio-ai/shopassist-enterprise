@@ -1,23 +1,6 @@
 # Environnement multi-cloud (module 10.4) : chaque agent sur son cloud, fédération d'identité sans clé.
 # AWS : Console, API, orchestrateur, agent Commandes, serveur MCP · Azure : agent Remboursement ·
 # Google Cloud : agents Connaissance et Analyste.
-terraform {
-  required_version = ">= 1.11"
-  required_providers {
-    aws         = { source = "hashicorp/aws", version = "~> 6.51" }
-    azurerm     = { source = "hashicorp/azurerm", version = "~> 4.50" }
-    azapi       = { source = "azure/azapi", version = "~> 2.7" }
-    azuread     = { source = "hashicorp/azuread", version = "~> 3.6" }
-    google      = { source = "hashicorp/google", version = "~> 7.10" }
-    google-beta = { source = "hashicorp/google-beta", version = "~> 7.10" }
-    external    = { source = "hashicorp/external", version = "~> 2.3" }
-  }
-  backend "s3" {
-    key          = "envs/multicloud/terraform.tfstate"
-    use_lockfile = true
-    encrypt      = true
-  }
-}
 
 provider "aws" { region = var.aws_region }
 provider "azurerm" {

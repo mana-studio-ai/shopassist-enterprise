@@ -1,12 +1,5 @@
 # Environnement Google Cloud complet (module 9.6) : terraform init -backend-config=../../backend-gcp.hcl
-terraform {
-  required_version = ">= 1.11"
-  required_providers {
-    google      = { source = "hashicorp/google", version = "~> 7.10" }
-    google-beta = { source = "hashicorp/google-beta", version = "~> 7.10" }
-  }
-  backend "gcs" { prefix = "envs/gcp" }
-}
+
 provider "google" {
   project = var.project
   region  = var.region

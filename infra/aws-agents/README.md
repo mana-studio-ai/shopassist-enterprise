@@ -11,8 +11,8 @@ agentcore invoke --runtime orchestrator '{"customer_id":"C001","question":"Où e
 agentcore logs --runtime orchestrator --follow
 ```
 
-`agentcore.json` déclare trois runtimes construits depuis les Dockerfiles du dépôt : l'orchestrateur (protocole HTTP),
-l'agent Commandes (protocole A2A) et le serveur MCP Commandes (protocole MCP). Le reste (passerelle, mémoire,
+`agentcore.json` déclare six runtimes construits depuis les Dockerfiles du dépôt : l'orchestrateur (protocole HTTP),
+les quatre agents (protocole A2A) et le serveur MCP Commandes (protocole MCP). Le reste (passerelle, mémoire,
 Code Interpreter, garde-fous) est créé dans la console au module 4, puis par Terraform au module 5.
 
 Les noms de champs de `agentcore.json` suivent la version de la CLI figée dans `versions.md` ;
