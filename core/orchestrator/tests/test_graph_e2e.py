@@ -43,7 +43,7 @@ def _wait(url: str):
 
 @pytest.fixture(scope="module")
 def stack(tmp_path_factory):
-    mcp_port, orders_port, refund_port = _free_port(), _free_port(), _free_port()
+    mcp_port, orders_port, refund_port, knowledge_port = (_free_port() for _ in range(4))
     procs = [_start("mcp-servers/orders", "orders_mcp.server", mcp_port, {})]
     procs.append(_start("agents/orders-strands", "orders_agent.server", orders_port, {
         "LLM_PROVIDER": "fake", "TOOLS_GATEWAY_URL": f"http://127.0.0.1:{mcp_port}/mcp",
@@ -51,13 +51,16 @@ def stack(tmp_path_factory):
     procs.append(_start("agents/refund-maf", "refund_agent.server", refund_port, {
         "LLM_PROVIDER": "fake", "TOOLS_GATEWAY_URL": f"http://127.0.0.1:{mcp_port}/mcp",
         "PUBLIC_URL": f"http://127.0.0.1:{refund_port}/"}))
+    procs.append(_start("agents/knowledge-adk", "knowledge_agent.server", knowledge_port, {"LLM_PROVIDER": "fake"}))
     _wait(f"http://127.0.0.1:{orders_port}/.well-known/agent-card.json")
+    _wait(f"http://127.0.0.1:{knowledge_port}/.well-known/agent-card.json")
     _wait(f"http://127.0.0.1:{refund_port}/.well-known/agent-card.json")
     catalog = tmp_path_factory.mktemp("cfg") / "agents.yaml"
     catalog.write_text(yaml.safe_dump({"agents": {
         "orders": {"url": f"http://127.0.0.1:{orders_port}", "protocol": "0.3"},
         "refund": {"url": f"http://127.0.0.1:{refund_port}", "protocol": "1.0"},
-        "knowledge": {"url": "http://127.0.0.1:1", "protocol": "1.0"},   # pas encore déployé : panne simulée
+        "knowledge": {"url": f"http://127.0.0.1:{knowledge_port}", "protocol": "1.0"},
+        "analyst": {"url": "http://127.0.0.1:1", "protocol": "1.0"},   # injoignable : panne simulée
     }}))
     os.environ["AGENTS_CATALOG"] = str(catalog)
     yield
@@ -101,7 +104,13 @@ async def test_commande_d_un_autre_client(stack, graph):
     assert "ne trouve pas" in out["answer"]
 
 
+async def test_question_de_politique_avec_source(stack, graph):
+    cfg = {"configurable": {"thread_id": "t-garantie"}}
+    out = await graph.ainvoke({"customer_id": "C001", "question": "Quelle est la durée de la garantie ?"}, cfg)
+    assert out["intent"] == "knowledge" and "2 ans" in out["answer"] and "garantie.md" in out["answer"]
+
+
 async def test_agent_indisponible_mode_degrade(stack, graph):
     cfg = {"configurable": {"thread_id": "t-panne"}}
-    out = await graph.ainvoke({"customer_id": "C001", "question": "Quelle est la durée de la garantie ?"}, cfg)
-    assert out["intent"] == "knowledge" and "momentanément indisponible" in out["answer"]
+    out = await graph.ainvoke({"customer_id": "C001", "question": "Fais-moi un rapport des retards"}, cfg)
+    assert out["intent"] == "analyst" and "momentanément indisponible" in out["answer"]
