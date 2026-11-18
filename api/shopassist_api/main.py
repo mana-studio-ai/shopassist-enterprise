@@ -19,6 +19,7 @@ import uuid
 from pathlib import Path
 
 import httpx
+import yaml
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from langgraph.types import Command
@@ -30,6 +31,9 @@ from shopassist_orchestrator import graph as orchestrator
 ROOT = Path(__file__).parents[2]
 REPORTS = Path(os.getenv("REPORTS_DIR", ROOT / "evals" / "reports"))
 CLOUD = os.getenv("CLOUD", "local")
+# Coût du tour (champ cost_eur) : tokens renvoyés par les agents × config/prices.yaml. La version naïve
+# du module 1 ne le suit pas (COST_TRACKING=false) : la Console affiche alors « coût : n/a ».
+COST_TRACKING = os.getenv("COST_TRACKING", "true").lower() != "false"
 AI_NOTICE = "Vous échangez avec un assistant IA. Un conseiller peut reprendre la conversation à tout moment."
 
 app = FastAPI(title="ShopAssist Enterprise API", version="1.0.0")
@@ -118,9 +122,33 @@ async def run_turn(customer_id: str, message: str, thread_id: str) -> dict:
     return _finish(out, thread_id, customer_id, started)
 
 
+def _prices() -> dict:
+    try:
+        return yaml.safe_load((ROOT / "config" / "prices.yaml").read_text())["models"]
+    except (OSError, KeyError, TypeError, yaml.YAMLError):
+        return {}
+
+
+def turn_cost(out: dict) -> float | None:
+    """Coût du tour en euros, ou None s'il n'est pas suivi (pas d'usage remonté, suivi désactivé)."""
+    if not COST_TRACKING or out.get("intent") not in ("orders", "knowledge", "analyst"):
+        return None
+    usages = [r for r in out.get("results") or [] if r.get("usage")]
+    price = _prices().get("main")
+    if not usages or not price:
+        return None
+    total = 0.0
+    for r in usages:
+        if str(r.get("model") or "").startswith("fake"):
+            continue                      # modèle factice : aucun coût réel
+        total += (r["usage"].get("inputTokens", 0) * price["in"] + r["usage"].get("outputTokens", 0) * price["out"]) / 1e6
+    return round(total, 6)
+
+
 def _finish(out: dict, thread_id: str, customer_id: str, started: float) -> dict:
     result = {"thread_id": thread_id, "intent": out.get("intent"), "trace": out.get("trace", []),
-              "latency_ms": round((time.perf_counter() - started) * 1000), "cloud": CLOUD}
+              "latency_ms": round((time.perf_counter() - started) * 1000), "cloud": CLOUD,
+              "cost_eur": turn_cost(out)}
     if "__interrupt__" in out:
         pending = out["__interrupt__"][0].value
         PENDING[thread_id] = {**pending, "thread_id": thread_id, "created_at": time.time()}

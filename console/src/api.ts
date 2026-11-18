@@ -2,14 +2,24 @@
 export type Backends = Record<string, string>;
 export type TraceStep = { step: string; agent?: string; ok?: boolean; [k: string]: unknown };
 export type Turn = { thread_id: string; intent?: string; answer: string; trace: TraceStep[]; latency_ms: number;
-  cloud: string; pending_approval: boolean };
+  cloud: string; pending_approval: boolean; cost_eur?: number | null };
 
 export async function loadBackends(): Promise<Backends> {
   try {
     const r = await fetch("/config.json");
     if (r.ok) return (await r.json()).backends as Backends;
   } catch { /* configuration absente : mode développement */ }
-  return { local: import.meta.env.VITE_API_URL ?? "http://localhost:8080" };
+  return { local: import.meta.env.VITE_API_URL ?? "http://localhost:8080",
+    "local-naif": import.meta.env.VITE_API_URL_NAIVE ?? "http://localhost:8081" };
+}
+
+// Libellés du sélecteur de backend (les autres s'affichent tels quels).
+export const BACKEND_LABELS: Record<string, string> = { local: "Local", "local-naif": "Local · naïf" };
+
+// Coût d'un tour : « 0,0012 € », ou « coût : n/a » quand l'API ne le suit pas (version naïve, orchestrateur distant).
+export function formatCost(cost: number | null | undefined): string {
+  if (cost === null || cost === undefined) return "coût : n/a";
+  return cost.toLocaleString("fr-FR", { minimumFractionDigits: 4, maximumFractionDigits: 4 }) + " €";
 }
 
 export class Api {

@@ -1,8 +1,8 @@
-.PHONY: help install test test-mcp test-orders test-refund test-knowledge test-analyst test-orchestrator test-api up down dev dev-naive api-dev scenarios eval console-build console-dev
+.PHONY: help install test test-mcp test-orders test-refund test-knowledge test-analyst test-orchestrator test-api up down dev dev-naive api-dev api-dev-naive scenarios eval console-build console-dev
 COMPONENTS = mcp-servers/orders agents/orders-strands agents/refund-maf agents/knowledge-adk agents/analyst core/orchestrator api
 
 help:                 ## Liste des commandes
-	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk -F':.*?## ' '{printf "  %-22s %s\n", $$1, $$2}'
+	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk -F':.*?## ' '{printf "  %-22s %s\n", $$1, $$2}'
 install:              ## Crée un environnement Python par composant (cf. docs/adr/0001)
 	@for c in $(COMPONENTS); do echo "→ $$c"; (cd $$c && uv venv -q .venv && uv pip install -q --prerelease=allow --python .venv/bin/python -e ".[test]"); done
 test: test-mcp test-orders test-refund test-knowledge test-analyst test-orchestrator test-api  ## Lance tous les tests
@@ -27,12 +27,22 @@ test-api:             ## API (chat, approbations, sécurité), sur la pile local
 BACKEND ?= local
 REPEAT ?= 1
 PY = api/.venv/bin/python
-dev:                  ## Pile locale sans Docker (ports 8100, 9001 à 9004)
+# Version naïve (module 1) : agent Commandes sur Nova 2 Lite (Bedrock), à côté de la pile stricte.
+NAIVE_PORT_BASE ?= 9020
+NAIVE_PROVIDER ?= bedrock
+NAIVE_MODEL ?= eu.amazon.nova-2-lite-v1:0
+AWS_PROFILE ?= formation
+AWS_REGION ?= eu-central-1
+dev:                  ## Pile locale sans Docker (ports 8100, 9001 à 9004 ; DEV_PORT_BASE=9010 pour les décaler)
 	$(PY) scripts/devstack.py
-dev-naive:            ## Pile locale en version naïve (démo d'injection du module 1)
-	$(PY) scripts/devstack.py --naive
+dev-naive:            ## Version naïve sur Nova 2 Lite, sans contrôle d'identité (module 1) : ports 9120, 9021 à 9024
+	DEV_PORT_BASE=$(NAIVE_PORT_BASE) LLM_PROVIDER_ORDERS=$(NAIVE_PROVIDER) BEDROCK_MODEL_MAIN=$(NAIVE_MODEL) \
+	AWS_PROFILE=$(AWS_PROFILE) AWS_REGION=$(AWS_REGION) \
+	$(PY) scripts/devstack.py --naive --catalog config/agents.naive.yaml
 api-dev:              ## API locale sur le port 8080 (après make dev)
 	cd api && AGENTS_CATALOG=../config/agents.dev.yaml .venv/bin/uvicorn shopassist_api.main:app --port 8080
+api-dev-naive:        ## API de la version naïve sur le port 8081 (après make dev-naive), coût non suivi
+	cd api && AGENTS_CATALOG=../config/agents.naive.yaml COST_TRACKING=false .venv/bin/uvicorn shopassist_api.main:app --port 8081
 scenarios:            ## Les 6 scénarios de recette : make scenarios BACKEND=aws
 	cd scripts && ../$(PY) scenarios.py --backend $(BACKEND) --repeat $(REPEAT)
 eval:                 ## Suite d'évaluation et portes de qualité : make eval BACKEND=aws
