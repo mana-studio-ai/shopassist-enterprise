@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 import re
+import time
 import unicodedata
 from pathlib import Path
 from typing import AsyncGenerator
@@ -46,6 +47,7 @@ def _sections() -> list[tuple[str, str, str]]:
 
 def search_knowledge(query: str) -> dict:
     """Recherche dans les politiques de la boutique et les fiches produits. Renvoie les extraits avec leur source."""
+    started = time.perf_counter()
     terms = set(_norm(query))
     scored = []
     for source, title, text in _sections():
@@ -54,7 +56,9 @@ def search_knowledge(query: str) -> dict:
         if score:
             scored.append((score, source, title, text))
     scored.sort(reverse=True)
-    return {"results": [{"source": s, "section": t, "text": x} for _, s, t, x in scored[:3]]}
+    # elapsed_ms : durée de la recherche, reprise dans la trace de l'orchestrateur (panneau Traces).
+    return {"results": [{"source": s, "section": t, "text": x} for _, s, t, x in scored[:3]],
+            "elapsed_ms": round((time.perf_counter() - started) * 1000, 1)}
 
 
 class FakeKnowledgeLlm(BaseLlm):
@@ -85,7 +89,36 @@ def get_model():
         return FakeKnowledgeLlm()
     if provider == "gemini":
         return os.getenv("GEMINI_MODEL_MAIN", "gemini-2.5-pro")
+    if provider == "bedrock":
+        # L'ADK passe par LiteLLM pour les modèles hors Gemini (API Converse de Bedrock, identifiants AWS du poste).
+        from google.adk.models.lite_llm import LiteLlm
+        return LiteLlm(model=f"bedrock/converse/{os.getenv('BEDROCK_MODEL_MAIN', 'eu.amazon.nova-2-lite-v1:0')}",
+                       aws_region_name=os.getenv("AWS_REGION", "eu-central-1"))
     raise ValueError(f"LLM_PROVIDER non géré par l'agent Connaissance : {provider}")
+
+
+def model_name() -> str:
+    provider = os.getenv("LLM_PROVIDER", "fake")
+    if provider == "bedrock":
+        return os.getenv("BEDROCK_MODEL_MAIN", "eu.amazon.nova-2-lite-v1:0")
+    if provider == "gemini":
+        return os.getenv("GEMINI_MODEL_MAIN", "gemini-2.5-pro")
+    return "fake-knowledge"
+
+
+def count_tokens(callback_context, llm_response: LlmResponse):
+    """Cumule les tokens de tous les appels au modèle du tour (l'A2A ne publie que ceux du dernier) et ajoute le modèle."""
+    total = callback_context.state.get("temp:tokens", {"prompt": 0, "candidates": 0})
+    u = llm_response.usage_metadata
+    if u is not None:
+        total = {"prompt": total["prompt"] + (u.prompt_token_count or 0),
+                 "candidates": total["candidates"] + (u.candidates_token_count or 0)}
+        callback_context.state["temp:tokens"] = total
+        llm_response.usage_metadata = types.GenerateContentResponseUsageMetadata(
+            prompt_token_count=total["prompt"], candidates_token_count=total["candidates"],
+            total_token_count=total["prompt"] + total["candidates"])
+    llm_response.custom_metadata = {**(llm_response.custom_metadata or {}), "model": model_name()}
+    return None
 
 
 root_agent = LlmAgent(
@@ -95,4 +128,5 @@ root_agent = LlmAgent(
     instruction=("Tu es l'agent Connaissance de ShopAssist. Appelle toujours search_knowledge, réponds uniquement "
                  "à partir des extraits trouvés et cite leur source. Si rien n'est trouvé, dis-le."),
     tools=[search_knowledge],
+    after_model_callback=count_tokens,
 )

@@ -2,3 +2,11 @@
 models:
   main:  { in: 2.80, out: 14.00, cache_factor: 0.10 }
   small: { in: 0.10, out: 0.40, cache_factor: 0.25 }
+
+# Prix par identifiant de modèle, utilisés pour le coût de chaque tour (champ cost_eur de l'API).
+# Bedrock eu-central-1, à la demande, par million de tokens, relevés le 18/11/2026 avec l'API AWS Pricing
+# (aws pricing get-products --service-code AmazonBedrock), convertis en euros au taux usd_eur.
+usd_eur: 0.86
+by_model:
+  eu.amazon.nova-2-lite-v1:0: { in_usd: 0.429, out_usd: 3.597 }
+  eu.amazon.nova-micro-v1:0:  { in_usd: 0.046, out_usd: 0.184 }

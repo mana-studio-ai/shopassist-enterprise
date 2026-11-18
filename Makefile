@@ -6,6 +6,8 @@ help:                 ## Liste des commandes
 install:              ## Crée un environnement Python par composant (cf. docs/adr/0001)
 	@for c in $(COMPONENTS); do echo "→ $$c"; (cd $$c && uv venv -q .venv && uv pip install -q --prerelease=allow --python .venv/bin/python -e ".[test]"); done
 test: test-mcp test-orders test-refund test-knowledge test-analyst test-orchestrator test-api  ## Lance tous les tests
+# Les tests n'appellent jamais un cloud, même si le shell ou .env définit LLM_PROVIDER=bedrock (pile Docker).
+test test-mcp test-orders test-refund test-knowledge test-analyst test-orchestrator test-api: export LLM_PROVIDER := fake
 test-mcp:             ## Serveur MCP Commandes
 	cd mcp-servers/orders && .venv/bin/python -m pytest -q
 test-orders:          ## Agent Commandes (Strands, A2A 0.3)

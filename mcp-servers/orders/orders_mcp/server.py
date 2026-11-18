@@ -10,6 +10,7 @@ import contextvars
 import os
 
 from mcp.server.mcpserver import MCPServer
+from mcp.server.transport_security import TransportSecuritySettings
 
 from shopassist_domain import AccessDenied, NotFound
 from . import logic
@@ -94,8 +95,20 @@ class IdentityMiddleware:
         return await self.app(scope, receive, send)
 
 
+def transport_security() -> TransportSecuritySettings:
+    """Protection contre le DNS rebinding : seuls localhost et les hôtes de MCP_ALLOWED_HOSTS sont acceptés.
+
+    Dans docker compose, les agents appellent http://mcp:8100 : MCP_ALLOWED_HOSTS=mcp:* (cf. docker-compose.yml).
+    """
+    extra = [h.strip() for h in os.getenv("MCP_ALLOWED_HOSTS", "").split(",") if h.strip()]
+    return TransportSecuritySettings(
+        enable_dns_rebinding_protection=True,
+        allowed_hosts=["127.0.0.1:*", "localhost:*", "[::1]:*", *extra],
+        allowed_origins=["http://127.0.0.1:*", "http://localhost:*", "http://[::1]:*", *(f"http://{h}" for h in extra)])
+
+
 def app():
-    return IdentityMiddleware(mcp.streamable_http_app())
+    return IdentityMiddleware(mcp.streamable_http_app(transport_security=transport_security()))
 
 
 if __name__ == "__main__":

@@ -23,6 +23,18 @@ def api_session(backend: str):
         return
     if backend != "local":
         raise SystemExit(f"Aucune URL d'API pour le backend {backend} : lancez make backends-refresh")
+    # Backend local : la pile Docker (docker compose up) si son API répond, sinon une pile en processus.
+    local = f"http://localhost:{os.getenv('API_PORT', '8080')}"
+    try:
+        up = httpx.get(local + "/health", timeout=1).status_code == 200
+    except httpx.HTTPError:
+        up = False
+    if up:
+        print(f"Backend local : API sur {local}\n", flush=True)
+        with httpx.Client(base_url=local, timeout=120, headers=headers) as c:
+            yield c
+        return
+    print("Backend local : pile démarrée en processus (modèles de LLM_PROVIDER, factices par défaut)\n", flush=True)
     sys.path.insert(0, str(ROOT / "scripts"))
     import devstack
     catalog = Path(tempfile.mkdtemp()) / "agents.yaml"
