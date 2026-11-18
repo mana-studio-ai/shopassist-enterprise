@@ -88,3 +88,26 @@ def test_orchestrateur_distant(monkeypatch):
     out = asyncio.run(remote.ainvoke({"customer_id": "C001", "question": "Quelle est la politique de retour ?"},
                                      {"configurable": {"thread_id": "t-remote"}}))
     assert out["intent"] == "knowledge"
+
+
+def test_trace_outil_et_cout(client):
+    """La trace montre l'outil appelé et son filtre client ; le modèle factice ne coûte rien (module 1.1)."""
+    r = client.post("/chat/sync", json={"customer_id": "C001", "message": "Où est mon colis CMD-100002 ?"}).json()
+    tools = [s for s in r["trace"] if s["step"] == "tool"]
+    assert tools and tools[0]["name"] == "get_tracking" and tools[0]["customer_filter"] == "C001", r["trace"]
+    assert r["cost_eur"] == 0.0
+
+
+def test_cout_non_suivi(monkeypatch):
+    from shopassist_api import main
+    out = {"intent": "orders", "results": [{"usage": {"inputTokens": 1_000_000, "outputTokens": 0}, "model": "nova"}]}
+    assert main.turn_cost(out) == main._prices()["main"]["in"]
+    monkeypatch.setattr(main, "COST_TRACKING", False)
+    assert main.turn_cost(out) is None
+
+
+def test_ports_configurables(monkeypatch):
+    monkeypatch.delenv("DEV_PORT_BASE", raising=False)
+    assert devstack.dev_ports() == {"mcp": 8100, "orders": 9001, "knowledge": 9002, "refund": 9003, "analyst": 9004}
+    monkeypatch.setenv("DEV_PORT_BASE", "9010")
+    assert devstack.dev_ports() == {"mcp": 9110, "orders": 9011, "knowledge": 9012, "refund": 9013, "analyst": 9014}

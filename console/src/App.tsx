@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Api, Backends, TraceStep, Turn, loadBackends } from "./api";
+import { Api, BACKEND_LABELS, Backends, TraceStep, Turn, formatCost, loadBackends } from "./api";
 
 const CUSTOMERS = [
   { id: "C001", name: "Sarah Martin (premium)" }, { id: "C002", name: "Karim Benali" },
@@ -14,7 +14,7 @@ type Msg = { role: "user" | "assistant"; text: string; turn?: Turn };
 
 function badge(backend: string, step: TraceStep) {
   const agent = step.agent ?? "orchestrateur";
-  const cloud = AGENT_CLOUD[backend]?.[agent] ?? backend.toUpperCase();
+  const cloud = AGENT_CLOUD[backend]?.[agent] ?? (backend.startsWith("local") ? "LOCAL" : backend.toUpperCase());
   return <span className={`badge b-${cloud.toLowerCase()}`}>{cloud}</span>;
 }
 
@@ -27,6 +27,8 @@ function TracePanel({ steps, backend }: { steps: TraceStep[]; backend: string })
       {steps.map((s, i) => (
         <div key={i} className={`step ${s.ok === false ? "ko" : ""}`} onClick={() => setOpen(open === i ? null : i)}>
           {badge(backend, s)} <b>{s.step}</b> {s.agent && <span>→ {s.agent}</span>}
+          {s.step === "tool" && <span className="tool"> {String(s.name)} · customer_filter : {s.customer_filter == null
+            ? <b className="ko">null</b> : String(s.customer_filter)}</span>}
           {open === i && <pre>{JSON.stringify(s, null, 2)}</pre>}
         </div>
       ))}
@@ -72,7 +74,7 @@ function Chat({ api, backend }: { api: Api; backend: string }) {
           {msgs.map((m, i) => (
             <div key={i} className={`msg ${m.role}`}>
               <div className="bubble">{m.text}</div>
-              {m.turn && <div className="meta">{m.turn.latency_ms} ms · {m.turn.intent}
+              {m.turn && <div className="meta">{m.turn.latency_ms} ms · {m.turn.intent} · {formatCost(m.turn.cost_eur)}
                 <button onClick={() => rate(m.turn!, 1)}>👍</button><button onClick={() => rate(m.turn!, -1)}>👎</button></div>}
             </div>
           ))}
@@ -168,14 +170,14 @@ export default function App() {
   const [tab, setTab] = useState<Tab>("Chat");
   useEffect(() => { loadBackends().then((b) => { setBackends(b); setBackend(Object.keys(b)[0] ?? "local"); }); }, []);
   const api = useMemo(() => new Api(backends[backend] ?? ""), [backends, backend]);
-  const all = ["local", "aws", "azure", "gcp", "multicloud"];
+  const all = ["local", "local-naif", "aws", "azure", "gcp", "multicloud"];
   return (
     <div className="app">
       <header>
         <h1>ShopAssist Console</h1>
         <nav>{TABS.map((t) => <button key={t} className={t === tab ? "active" : ""} onClick={() => setTab(t)}>{t}</button>)}</nav>
         <select value={backend} onChange={(e) => setBackend(e.target.value)}>
-          {all.map((b) => <option key={b} value={b} disabled={!backends[b]}>{b}{backends[b] ? "" : " (non configuré)"}</option>)}
+          {all.map((b) => <option key={b} value={b} disabled={!backends[b]}>{BACKEND_LABELS[b] ?? b}{backends[b] ? "" : " (non configuré)"}</option>)}
         </select>
       </header>
       <main key={backend}>

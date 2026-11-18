@@ -73,19 +73,29 @@ async def _ask(agent: str, text: str, state: State) -> dict:
         return {"agent": agent, "ok": False, "version": version, "text": "", "error": str(exc)}
 
 
+def tool_steps(agent: str, r: dict) -> list[dict]:
+    """Une étape par outil appelé par l'agent : nom, arguments et filtre client (null = aucun contrôle)."""
+    return [{"step": "tool", "agent": agent, "name": c.get("name"), "args": c.get("args", {}),
+             "customer_filter": c.get("customer_filter"), "identity_check": c.get("identity_check")}
+            for c in r.get("tool_calls") or []]
+
+
+async def _delegate(agent: str, state: State) -> dict:
+    r = await _ask(agent, state["question"], state)
+    return {"results": [r], "trace": state["trace"] + [{"step": "a2a", "agent": agent, "ok": r["ok"]}]
+            + tool_steps(agent, r)}
+
+
 async def orders(state: State) -> dict:
-    r = await _ask("orders", state["question"], state)
-    return {"results": [r], "trace": state["trace"] + [{"step": "a2a", "agent": "orders", "ok": r["ok"]}]}
+    return await _delegate("orders", state)
 
 
 async def knowledge(state: State) -> dict:
-    r = await _ask("knowledge", state["question"], state)
-    return {"results": [r], "trace": state["trace"] + [{"step": "a2a", "agent": "knowledge", "ok": r["ok"]}]}
+    return await _delegate("knowledge", state)
 
 
 async def analyst(state: State) -> dict:
-    r = await _ask("analyst", state["question"], state)
-    return {"results": [r], "trace": state["trace"] + [{"step": "a2a", "agent": "analyst", "ok": r["ok"]}]}
+    return await _delegate("analyst", state)
 
 
 def late_orders() -> list[tuple[str, dict]]:

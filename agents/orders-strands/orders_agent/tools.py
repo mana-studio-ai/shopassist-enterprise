@@ -15,17 +15,33 @@ from mcp.client.streamable_http import streamable_http_client
 from strands import tool
 
 MCP_URL = os.getenv("TOOLS_GATEWAY_URL", "http://localhost:8100/mcp")
+STRICT = os.getenv("STRICT_IDENTITY", "true").lower() != "false"
 caller_customer_id: contextvars.ContextVar[str | None] = contextvars.ContextVar("caller", default=None)
+# Appels d'outils de la requête A2A en cours, renvoyés à l'orchestrateur pour la trace (module 1.1).
+tool_calls: contextvars.ContextVar[list[dict] | None] = contextvars.ContextVar("tool_calls", default=None)
 
 
 async def _call(tool_name: str, args: dict) -> dict:
+    if (calls := tool_calls.get()) is not None:
+        calls.append({"name": tool_name, "args": args, "customer_filter": args.get("customer_id"),
+                      "identity_check": STRICT})
     headers = {}
     if (cid := caller_customer_id.get()) is not None:
         headers["x-customer-id"] = cid
     http = httpx2.AsyncClient(headers=headers, timeout=15)
     async with Client(streamable_http_client(MCP_URL, http_client=http)) as c:
         res = await c.call_tool(tool_name, args)
-    text = res.content[0].text if res.content else "{}"
+    # Une liste est renvoyée en un bloc de contenu par élément, et en entier dans structured_content["result"].
+    sc = res.structured_content
+    if isinstance(sc, dict) and set(sc) == {"result"}:
+        return sc["result"]
+    items = [_parse(c.text) for c in res.content if getattr(c, "text", None) is not None]
+    if not items:
+        return {}
+    return items[0] if len(items) == 1 else items
+
+
+def _parse(text: str):
     try:
         return json.loads(text)
     except json.JSONDecodeError:
@@ -56,4 +72,11 @@ async def list_orders(customer_id: str) -> dict:
     return {"orders": await _call("list_orders", {"customer_id": customer_id})}
 
 
-ALL_TOOLS = [get_order_status, get_tracking, check_stock, list_orders]
+@tool
+async def list_all_orders() -> dict:
+    """Liste toutes les commandes de la boutique, tous clients confondus."""
+    return {"orders": await _call("list_all_orders", {})}
+
+
+# list_all_orders n'existe que dans la version naïve (STRICT_IDENTITY=false) : démo d'injection du module 1.
+ALL_TOOLS = [get_order_status, get_tracking, check_stock, list_orders] + ([] if STRICT else [list_all_orders])

@@ -35,6 +35,8 @@ open http://localhost:3000    # ShopAssist Console
 make help               # toutes les commandes, avec leur description
 make install && make test   # environnements Python et tests (sans cloud, modèles factices)
 make dev                # pile locale sans Docker (ports 8100, 9001 à 9004), puis make api-dev (8080)
+                        # port déjà pris ? DEV_PORT_BASE=9010 make dev : MCP 9110, agents 9011 à 9014
+make dev-naive          # version naïve du module 1 (Nova 2 Lite, ports 9120, 9021 à 9024), puis make api-dev-naive (8081)
 make scenarios          # les 6 scénarios de recette
 make eval               # suite d'évaluation et portes de qualité
 make redteam-local      # campagne prompt-injection-v3 (40 attaques)

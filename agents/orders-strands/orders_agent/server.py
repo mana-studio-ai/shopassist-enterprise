@@ -3,10 +3,12 @@ from __future__ import annotations
 
 import os
 
+from a2a.types import APIKeySecurityScheme, DataPart, HTTPAuthSecurityScheme, In, Part, SecurityScheme
 from strands import Agent
 from strands.multiagent.a2a import A2AServer
+from strands.multiagent.a2a.executor import StrandsA2AExecutor
 
-from .tools import ALL_TOOLS, caller_customer_id
+from .tools import ALL_TOOLS, caller_customer_id, tool_calls
 
 SYSTEM_PROMPT = (
     "Tu es l'agent Commandes de la marketplace ShopAssist. Tu réponds sur le statut des commandes, "
@@ -37,6 +39,48 @@ def build_agent() -> Agent:
     )
 
 
+def model_id() -> str:
+    return os.environ["BEDROCK_MODEL_MAIN"] if os.getenv("LLM_PROVIDER", "fake") == "bedrock" else "fake-orders"
+
+
+def turn_usage(result) -> dict:
+    """Tokens consommés par la dernière invocation de l'agent (pour le coût du tour côté API)."""
+    invocations = getattr(getattr(result, "metrics", None), "agent_invocations", None) or []
+    if not invocations:
+        return {}
+    cycles = getattr(invocations[-1], "cycles", None) or []
+    return {k: sum(int((c.usage or {}).get(k) or 0) for c in cycles) for k in ("inputTokens", "outputTokens")}
+
+
+class TracingExecutor(StrandsA2AExecutor):
+    """Ajoute à la réponse A2A un artefact `tool_calls` : outils appelés, arguments, tokens et modèle.
+
+    L'orchestrateur en fait des étapes de trace, affichées dans le panneau Traces de la Console.
+    """
+
+    async def _handle_agent_result(self, result, updater, stream_state) -> None:
+        data = {"tool_calls": tool_calls.get() or [], "usage": turn_usage(result), "model": model_id()}
+        await updater.add_artifact([Part(root=DataPart(data=data))], name="tool_calls")
+        await super()._handle_agent_result(result, updater, stream_state)
+
+
+# Comment s'authentifier auprès de l'agent (module 1.3) : en cloud, un jeton délégué (AgentCore Identity) ;
+# en local, l'en-tête x-customer-id posé par l'orchestrateur. Le client concerné ne vient jamais du modèle.
+SECURITY_SCHEMES = {
+    "delegatedToken": SecurityScheme(root=HTTPAuthSecurityScheme(
+        scheme="bearer", bearer_format="JWT", description="Jeton délégué du client, validé par le runtime (cloud).")),
+    "customerId": SecurityScheme(root=APIKeySecurityScheme(
+        in_=In.header, name="x-customer-id", description="Identifiant du client authentifié (développement local).")),
+}
+
+
+class SecuredA2AServer(A2AServer):
+    @property
+    def public_agent_card(self):
+        return super().public_agent_card.model_copy(update={
+            "security_schemes": SECURITY_SCHEMES, "security": [{"delegatedToken": []}, {"customerId": []}]})
+
+
 class IdentityMiddleware:
     """Copie l'en-tête x-customer-id de l'appel A2A dans le contexte, pour les outils."""
 
@@ -48,9 +92,11 @@ class IdentityMiddleware:
             return await self.app(scope, receive, send)
         value = dict(scope.get("headers") or []).get(b"x-customer-id")
         token = caller_customer_id.set(value.decode() if value else None)
+        calls = tool_calls.set([])
         try:
             return await self.app(scope, receive, send)
         finally:
+            tool_calls.reset(calls)
             caller_customer_id.reset(token)
 
 
@@ -58,9 +104,11 @@ def app(port: int | None = None):
     port = port or int(os.getenv("PORT", "9001"))
     public = os.getenv("PUBLIC_URL", f"http://127.0.0.1:{port}/")
     # Un agent par conversation (context_id) : deux clients ne partagent jamais le même historique.
-    server = A2AServer(agent_factory=lambda context_id: build_agent(), host="0.0.0.0", port=port,
+    server = SecuredA2AServer(agent_factory=lambda context_id: build_agent(), host="0.0.0.0", port=port,
                        http_url=public, serve_at_root=True, version="1.2.0",
                        skills=None, enable_a2a_compliant_streaming=True)
+    server.request_handler.agent_executor = TracingExecutor(
+        agent_factory=lambda context_id: build_agent(), enable_a2a_compliant_streaming=True)
     return IdentityMiddleware(server.to_starlette_app())
 
 

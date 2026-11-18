@@ -10,3 +10,5 @@ dist/
 *.tfplan
 backend-*.hcl
 !backend-*.hcl.example
+config/agents.dev.yaml
+config/agents.naive.yaml

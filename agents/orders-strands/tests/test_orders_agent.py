@@ -54,6 +54,9 @@ def test_agent_card(agent_url):
     assert card["name"] == "Agent Commandes"
     assert card["protocolVersion"].startswith("0.3")
     assert {s["name"] for s in card["skills"]} >= {"get_order_status", "get_tracking"}
+    assert card["capabilities"]["streaming"] is True
+    assert card["securitySchemes"]["customerId"] == {"type": "apiKey", "in": "header", "name": "x-customer-id",
+                                                      "description": "Identifiant du client authentifié (développement local)."}
 
 
 def test_suivi_de_sa_commande(agent_url):
