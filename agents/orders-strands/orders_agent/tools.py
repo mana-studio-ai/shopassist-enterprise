@@ -8,6 +8,7 @@ from __future__ import annotations
 import contextvars
 import json
 import os
+import time
 
 import httpx2
 from mcp.client.client import Client
@@ -22,9 +23,18 @@ tool_calls: contextvars.ContextVar[list[dict] | None] = contextvars.ContextVar("
 
 
 async def _call(tool_name: str, args: dict) -> dict:
+    started = time.perf_counter()
+    record = {"name": tool_name, "args": args, "customer_filter": args.get("customer_id"), "identity_check": STRICT}
     if (calls := tool_calls.get()) is not None:
-        calls.append({"name": tool_name, "args": args, "customer_filter": args.get("customer_id"),
-                      "identity_check": STRICT})
+        calls.append(record)
+    result = await _call_mcp(tool_name, args)
+    output = json.dumps(result, ensure_ascii=False)
+    record.update(output=output if len(output) <= 300 else output[:300] + "…",
+                  latency_ms=round((time.perf_counter() - started) * 1000))
+    return result
+
+
+async def _call_mcp(tool_name: str, args: dict):
     headers = {}
     if (cid := caller_customer_id.get()) is not None:
         headers["x-customer-id"] = cid

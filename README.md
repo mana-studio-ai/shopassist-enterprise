@@ -26,8 +26,11 @@ Repo fourni de la formation « Agents IA en production : AWS, Azure, GCP et Terr
 ```bash
 cp .env.example .env          # choisir LLM_PROVIDER : bedrock, foundry ou gemini
 docker compose up -d --build
+docker compose ps             # tous les services en « healthy »
 open http://localhost:3000    # ShopAssist Console
 ```
+
+Ports par défaut : MCP 8100, agents 9001 à 9004 (Commandes, Connaissance, Remboursement, Analyste), API 8080, Console 3000, Jaeger 16686. Un port déjà pris se change dans `.env` (`ORDERS_PORT=9011`, `MCP_PORT=8110`…). Avec `LLM_PROVIDER=bedrock`, les conteneurs utilisent la session SSO du poste (`aws sso login --profile formation`, dossier `~/.aws` monté en lecture-écriture pour le rafraîchissement du jeton SSO).
 
 ## Commandes utiles
 

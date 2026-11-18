@@ -99,11 +99,27 @@ def test_trace_outil_et_cout(client):
 
 
 def test_cout_non_suivi(monkeypatch):
+    from shopassist_orchestrator import pricing
     from shopassist_api import main
-    out = {"intent": "orders", "results": [{"usage": {"inputTokens": 1_000_000, "outputTokens": 0}, "model": "nova"}]}
-    assert main.turn_cost(out) == main._prices()["main"]["in"]
-    monkeypatch.setattr(main, "COST_TRACKING", False)
-    assert main.turn_cost(out) is None
+    usage = {"inputTokens": 1_000_000, "outputTokens": 0}
+    p = pricing.prices()
+    assert pricing.cost_eur("eu.amazon.nova-2-lite-v1:0", usage) == round(
+        p["by_model"]["eu.amazon.nova-2-lite-v1:0"]["in_usd"] * p["usd_eur"], 6)
+    assert pricing.cost_eur("fake-orders", usage) == 0.0
+    trace = [{"step": "route", "cost_eur": 0.001}, {"step": "a2a", "cost_eur": 0.002}, {"step": "tool", "agent_cost_eur": 0.002}]
+    assert main.turn_cost(trace) == 0.003
+    monkeypatch.setenv("COST_TRACKING", "false")
+    assert pricing.cost_eur("eu.amazon.nova-2-lite-v1:0", usage) is None and main.turn_cost(trace) is None
+
+
+def test_refus_arrive_dans_la_conversation(client):
+    """Approbation (module 2.3) : la décision de l'opérateur est renvoyée au chat de la conversation."""
+    r = client.post("/chat/sync", json={"customer_id": "C001", "message": "Je veux être remboursée de ma commande CMD-100002."}).json()
+    assert r["pending_approval"]
+    client.post(f"/approvals/{r['thread_id']}", json={"approved": False, "comment": "Colis en cours de livraison"})
+    updates = client.get(f"/threads/{r['thread_id']}/updates").json()
+    assert len(updates) == 1 and "Colis en cours de livraison" in updates[0]["answer"]
+    assert client.get(f"/threads/{r['thread_id']}/updates").json() == []
 
 
 def test_ports_configurables(monkeypatch):

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, ReactNode, useEffect, useMemo, useState } from "react";
 import { Api, BACKEND_LABELS, Backends, TraceStep, Turn, formatCost, loadBackends } from "./api";
 
 const CUSTOMERS = [
@@ -18,6 +18,59 @@ function badge(backend: string, step: TraceStep) {
   return <span className={`badge b-${cloud.toLowerCase()}`}>{cloud}</span>;
 }
 
+// Rendu Markdown minimal des réponses (titres, listes, gras), sans HTML injecté.
+function inline(text: string): ReactNode[] {
+  return text.split(/(\*\*[^*]+\*\*)/g).map((t, i) =>
+    t.startsWith("**") && t.endsWith("**") && t.length > 4 ? <b key={i}>{t.slice(2, -2)}</b> : <Fragment key={i}>{t}</Fragment>);
+}
+function Markdown({ text }: { text: string }) {
+  const blocks: ReactNode[] = []; let items: string[] = [];
+  const flush = () => { if (items.length) blocks.push(<ul key={blocks.length}>{items.map((x, i) => <li key={i}>{inline(x)}</li>)}</ul>); items = []; };
+  for (const raw of text.split("\n")) {
+    const line = raw.trimEnd();
+    const li = /^\s*(?:[-*•]|\d+\.)\s+(.*)$/.exec(line);
+    if (li) { items.push(li[1]); continue; }
+    flush();
+    const h = /^#{1,6}\s+(.*)$/.exec(line);
+    if (h) blocks.push(<p key={blocks.length} className="md-h">{inline(h[1])}</p>);
+    else if (line.trim()) blocks.push(<p key={blocks.length}>{inline(line)}</p>);
+  }
+  flush();
+  return <>{blocks}</>;
+}
+
+const fmtTokens = (t: unknown) => {
+  const u = t as { inputTokens?: number; outputTokens?: number } | undefined;
+  return u ? `${u.inputTokens ?? 0} en entrée · ${u.outputTokens ?? 0} en sortie` : "—";
+};
+
+// Détail lisible d'une étape (entrée, sortie, latence, tokens, coût), puis le JSON complet.
+function StepDetail({ s }: { s: TraceStep }) {
+  const tool = s.step === "tool";
+  const rows: [string, ReactNode][] = tool ? [
+    ["Entrée", <code>{JSON.stringify(s.args ?? {})}</code>],
+    ["Sortie", <code>{String(s.output ?? "—")}</code>],
+    ["Latence de l'outil", s.latency_ms != null ? `${s.latency_ms} ms` : "—"],
+    ["Tokens (tour de l'agent)", fmtTokens(s.agent_tokens)],
+    ["Coût (tour de l'agent)", formatCost(s.agent_cost_eur as number | null | undefined)],
+    ["Modèle", String(s.agent_model ?? "—")],
+  ] : [
+    ...(s.latency_ms != null ? [["Latence", `${s.latency_ms} ms`] as [string, ReactNode]] : []),
+    ...(s.tokens ? [["Tokens", fmtTokens(s.tokens)] as [string, ReactNode],
+                    ["Coût", formatCost(s.cost_eur as number | null | undefined)] as [string, ReactNode]] : []),
+    ...(s.model ? [["Modèle", String(s.model)] as [string, ReactNode]] : []),
+  ];
+  return (
+    <div className="detail" onClick={(e) => e.stopPropagation()}>
+      {rows.length > 0 && <table><tbody>{rows.map(([k, v]) => <tr key={k}><th>{k}</th><td>{v}</td></tr>)}</tbody></table>}
+      <pre>{JSON.stringify(s, null, 2)}</pre>
+    </div>
+  );
+}
+
+// Outil lié à un client (commandes, remboursement) : on affiche son filtre client. Une recherche documentaire n'en a pas.
+const scoped = (s: TraceStep) => s.identity_check != null || Object.prototype.hasOwnProperty.call(s.args ?? {}, "customer_id");
+
 function TracePanel({ steps, backend }: { steps: TraceStep[]; backend: string }) {
   const [open, setOpen] = useState<number | null>(null);
   return (
@@ -27,9 +80,10 @@ function TracePanel({ steps, backend }: { steps: TraceStep[]; backend: string })
       {steps.map((s, i) => (
         <div key={i} className={`step ${s.ok === false ? "ko" : ""}`} onClick={() => setOpen(open === i ? null : i)}>
           {badge(backend, s)} <b>{s.step}</b> {s.agent && <span>→ {s.agent}</span>}
-          {s.step === "tool" && <span className="tool"> {String(s.name)} · customer_filter : {s.customer_filter == null
-            ? <b className="ko">null</b> : String(s.customer_filter)}</span>}
-          {open === i && <pre>{JSON.stringify(s, null, 2)}</pre>}
+          {s.step === "route" && s.intent != null && <span className="tool"> {String(s.intent)}</span>}
+          {s.step === "tool" && <span className="tool"> {String(s.name)}{scoped(s) && <> · customer_filter : {s.customer_filter == null
+            ? <b className="ko">null</b> : String(s.customer_filter)}</>}</span>}
+          {open === i && <StepDetail s={s} />}
         </div>
       ))}
     </div>
@@ -57,6 +111,16 @@ function Chat({ api, backend }: { api: Api; backend: string }) {
     } catch (e) { setMsgs((m) => [...m, { role: "assistant", text: `Erreur : ${e}` }]); }
     setBusy(false);
   }
+  // Décision d'un opérateur sur une demande en attente : la réponse arrive dans la conversation.
+  const waiting = msgs.length > 0 && msgs[msgs.length - 1].turn?.pending_approval === true;
+  useEffect(() => {
+    if (!waiting || !thread) return;
+    const t = setInterval(async () => {
+      const updates = await api.get<Turn[]>(`/threads/${thread}/updates`).catch(() => [] as Turn[]);
+      if (updates.length) setMsgs((m) => [...m, ...updates.map((u) => ({ role: "assistant" as const, text: u.answer, turn: u }))]);
+    }, 2000);
+    return () => clearInterval(t);
+  }, [api, thread, waiting]);
   const rate = (turn: Turn, rating: number) => api.post("/feedback", { thread_id: turn.thread_id, rating, comment: "" });
 
   return (
@@ -73,7 +137,7 @@ function Chat({ api, backend }: { api: Api; backend: string }) {
         <div className="messages">
           {msgs.map((m, i) => (
             <div key={i} className={`msg ${m.role}`}>
-              <div className="bubble">{m.text}</div>
+              <div className="bubble">{m.role === "assistant" ? <Markdown text={m.text} /> : m.text}</div>
               {m.turn && <div className="meta">{m.turn.latency_ms} ms · {m.turn.intent} · {formatCost(m.turn.cost_eur)}
                 <button onClick={() => rate(m.turn!, 1)}>👍</button><button onClick={() => rate(m.turn!, -1)}>👎</button></div>}
             </div>
@@ -104,7 +168,8 @@ function Approvals({ api }: { api: Api }) {
       {items.length === 0 && <p className="muted">Aucune demande en attente.</p>}
       {items.map((p) => (
         <div key={p.thread_id} className="card">
-          <b>{p.order_id}</b> · {p.amount.toFixed(2)} € · client {p.customer_id}<p>{p.reason}</p>
+          <b>{p.order_id}</b> · {p.amount.toLocaleString("fr-FR", { minimumFractionDigits: 2 })} € · client {p.customer_id}
+          <p>Motif : {p.reason}</p>
           <input placeholder="Commentaire" value={comment} onChange={(e) => setComment(e.target.value)} />
           <button onClick={() => decide(p, true)}>Approuver</button><button onClick={() => decide(p, false)}>Refuser</button>
         </div>
@@ -140,7 +205,7 @@ function Evals({ api }: { api: Api }) {
       <h2>Évaluations</h2>
       {reports.length === 0 && <p className="muted">Aucune évaluation pour ce backend.</p>}
       {reports.map((r, i) => <div key={i} className="card"><b>{r.type} · {r.backend}</b> · {new Date(r.at).toLocaleString("fr-FR")}
-        {r.type === "scenarios" && <p>{r.passed} / {r.total} · latence médiane {r.median_latency_s} s · coût {r.total_cost_eur} €</p>}
+        {r.type === "scenarios" && <p><b className={r.passed === r.total ? "ok" : "ko"}>{r.passed} / {r.total}</b> · latence médiane {r.median_latency_s?.toLocaleString("fr-FR")} s · coût total {formatCost(r.total_cost_eur)}</p>}
         {r.scores && <p>{Object.entries(r.scores).map(([k, v]) => `${k} ${v}`).join(" · ")}</p>}</div>)}
     </div>
   );
@@ -181,7 +246,7 @@ export default function App() {
         </select>
       </header>
       <main key={backend}>
-        {tab === "Chat" && <Chat api={api} backend={backend} />}
+        <div hidden={tab !== "Chat"}><Chat api={api} backend={backend} /></div>
         {tab === "Approbations" && <Approvals api={api} />}
         {tab === "Sécurité" && <Security api={api} />}
         {tab === "Évals" && <Evals api={api} />}

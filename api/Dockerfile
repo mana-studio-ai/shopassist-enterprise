@@ -7,7 +7,8 @@ COPY security /src/security
 COPY evals /src/evals
 COPY api /src/api
 RUN pip install --no-cache-dir /src/core/domain /src/core/orchestrator /src/api
-ENV AGENTS_CATALOG=/src/config/agents.docker.yaml PORT=8080
+ENV AGENTS_CATALOG=/src/config/agents.docker.yaml PRICES_FILE=/src/config/prices.yaml \
+    SHOPASSIST_ROOT=/src REPORTS_DIR=/src/evals/reports PORT=8080
 WORKDIR /src/api
 EXPOSE 8080
 CMD ["sh", "-c", "uvicorn shopassist_api.main:app --host 0.0.0.0 --port ${PORT}"]

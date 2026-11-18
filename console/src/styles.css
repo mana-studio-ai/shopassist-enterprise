@@ -21,3 +21,8 @@ main { padding: 16px 20px; } .chat-layout { display: grid; grid-template-columns
 .card button { margin-left: 6px; } table { border-collapse: collapse; margin: 10px 0; } td, th { border-bottom: 1px solid var(--line); padding: 6px 12px; text-align: left; }
 .muted { color: var(--muted); }
 .step .tool { color: var(--muted); } .step .tool .ko { color: var(--ko); }
+.step .detail { cursor: default; margin-top: 6px; } .detail table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.detail th { text-align: left; color: var(--muted); font-weight: normal; padding: 2px 8px 2px 0; white-space: nowrap; vertical-align: top; }
+.detail td { padding: 2px 0; word-break: break-word; } .detail code { font-size: 11px; white-space: pre-wrap; }
+.bubble p { margin: 0 0 6px; } .bubble p:last-child { margin-bottom: 0; } .bubble ul { margin: 0 0 6px; padding-left: 18px; } .bubble .md-h { font-weight: 600; }
+.ok { color: #1e8e3e; } b.ko { color: var(--ko); }
