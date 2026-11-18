@@ -1,5 +1,6 @@
 # API Management en passerelle IA devant Foundry : quota de tokens par agent, métriques (module 7.2)
 terraform {
+  required_version = ">= 1.11"
   required_providers {
     azurerm = { source = "hashicorp/azurerm", version = "~> 4.50" }
     azapi   = { source = "azure/azapi", version = "~> 2.7" }

@@ -34,7 +34,6 @@ module "foundry" {
   source              = "../../modules/azure/foundry"
   name                = local.name
   resource_group_name = azurerm_resource_group.this.name
-  resource_group_id   = azurerm_resource_group.this.id
   location            = var.location
   deployment_type     = var.deployment_type
   models              = var.models
@@ -104,7 +103,6 @@ module "console" {
   source              = "../../modules/azure/static_web_app"
   name                = local.name
   resource_group_name = azurerm_resource_group.this.name
-  location            = var.location
   tags                = local.tags
 }
 

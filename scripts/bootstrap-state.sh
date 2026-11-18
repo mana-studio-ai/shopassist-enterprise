@@ -27,6 +27,9 @@ case "$CLOUD" in
     printf 'bucket = "%s"\nregion = "%s"\n' "$BUCKET" "$REGION" > "$OUT" ;;
   azure)
     LOC="${AZURE_LOCATION:-swedencentral}"; RG="rg-shopassist-tfstate"; SA="shopassisttf${SUFFIX}"
+    # Abonnement neuf : sans le fournisseur Microsoft.Storage, la création du compte échoue (SubscriptionNotFound).
+    # Gratuit, et sans effet s'il est déjà enregistré.
+    az provider register --namespace Microsoft.Storage --wait -o none
     az group create -n "$RG" -l "$LOC" -o none
     az storage account create -n "$SA" -g "$RG" -l "$LOC" --sku Standard_LRS --min-tls-version TLS1_2 --allow-blob-public-access false -o none
     az storage account blob-service-properties update --account-name "$SA" -g "$RG" --enable-versioning true -o none

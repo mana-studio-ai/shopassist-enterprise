@@ -1,5 +1,6 @@
 # Observabilité : journaux, recherche de transactions (traces OpenTelemetry d'AgentCore), budget (modules 0.4 et 5.4)
 terraform {
+  required_version = ">= 1.11"
   required_providers { aws = { source = "hashicorp/aws", version = "~> 6.51" } }
 }
 variable "name" { type = string }

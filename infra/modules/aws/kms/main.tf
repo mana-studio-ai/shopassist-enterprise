@@ -1,5 +1,6 @@
 # Clé KMS gérée par l'entreprise : mémoire, base de connaissances, garde-fou (module 5.3)
 terraform {
+  required_version = ">= 1.11"
   required_providers { aws = { source = "hashicorp/aws", version = "~> 6.51" } }
 }
 variable "name" { type = string }

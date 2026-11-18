@@ -25,12 +25,13 @@ variable "labels" {
 variable "versioning" {
   type        = bool
   description = "Versioning du bucket (Checkov CKV_GCP_78 le réclame)"
-  default     = false
+  default     = true
 }
 
 resource "random_id" "suffix" { byte_length = 3 }
 
 resource "google_storage_bucket" "sandbox" {
+  # checkov:skip=CKV_GCP_62:bac à sable éphémère sans données ; un bucket de journaux d'accès doublerait le plan du module 3.4
   name                        = "shopassist-sandbox-${random_id.suffix.hex}"
   location                    = var.location
   labels                      = merge(var.labels, { project = "shopassist" })

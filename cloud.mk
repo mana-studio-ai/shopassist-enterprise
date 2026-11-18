@@ -22,11 +22,14 @@ check-tools:          ## Vérifie les outils du poste (module 0)
 bootstrap-state:      ## Backend de state Terraform : make bootstrap-state CLOUD=aws|azure|gcp
 	scripts/bootstrap-state.sh $(CLOUD)
 
-infra-check:          ## fmt, validate, tflint et checkov sur infra/ (comme le job de CI)
-	terraform fmt -check -recursive infra
-	@for d in infra/envs/*/; do echo "→ $$d"; (cd $$d && terraform init -backend=false -input=false >/dev/null && terraform validate) || exit 1; done
-	tflint --recursive --chdir infra
-	checkov -d infra --framework terraform --quiet --soft-fail
+# Sans ENV : tout infra/, Checkov en --soft-fail (rapport). Avec ENV=sandbox : un seul environnement, et un
+# contrôle Checkov en échec fait échouer la cible (porte de qualité, module 3.6).
+INFRA_SCOPE = $(if $(ENV),infra/envs/$(ENV),infra)
+infra-check:          ## fmt, validate, tflint et checkov (comme le job de CI) ; ENV=sandbox pour un seul environnement
+	terraform fmt -check -recursive $(INFRA_SCOPE)
+	@for d in $(if $(ENV),infra/envs/$(ENV)/,infra/envs/*/); do echo "→ $$d"; (cd $$d && terraform init -backend=false -input=false >/dev/null && terraform validate) || exit 1; done
+	tflint --recursive --chdir $(INFRA_SCOPE)
+	checkov -d $(INFRA_SCOPE) --framework terraform --quiet $(if $(ENV),,--soft-fail)
 
 backends-refresh:     ## Met à jour config/backends.yaml avec les URL d'API des trois clouds
 	@printf 'local: { api_url: "" }\n' > config/backends.yaml

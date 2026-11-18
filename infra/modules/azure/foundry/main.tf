@@ -1,5 +1,6 @@
 # Ressource Microsoft Foundry, projet, déploiements Data Zone et guardrail (modules 6.1, 6.2, 7.5)
 terraform {
+  required_version = ">= 1.11"
   required_providers {
     azurerm = { source = "hashicorp/azurerm", version = "~> 4.50" }
     azapi   = { source = "azure/azapi", version = "~> 2.7" }
@@ -7,7 +8,6 @@ terraform {
 }
 variable "name" { type = string }
 variable "resource_group_name" { type = string }
-variable "resource_group_id" { type = string }
 variable "location" { type = string }
 variable "deployment_type" {
   type    = string

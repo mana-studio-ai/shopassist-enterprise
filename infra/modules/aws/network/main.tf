@@ -1,5 +1,6 @@
 # VPC privé + endpoints d'interface (PrivateLink) pour Bedrock, AgentCore, Secrets Manager et les journaux (module 5.3)
 terraform {
+  required_version = ">= 1.11"
   required_providers { aws = { source = "hashicorp/aws", version = "~> 6.51" } }
 }
 variable "name" { type = string }
