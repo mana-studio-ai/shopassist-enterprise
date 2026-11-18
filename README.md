@@ -47,6 +47,16 @@ make redteam-local      # campagne prompt-injection-v3 (40 attaques)
 
 Les commandes cloud (`aws-*`, `azure-*`, `gcp-*`, `mc-*`, exploitation, FinOps) sont dans `cloud.mk`.
 
+## Terraform (module 3)
+
+```bash
+make bootstrap-state CLOUD=aws     # backend de state : bucket S3, puis CLOUD=azure et CLOUD=gcp
+make infra-check                   # fmt, validate, tflint et checkov sur tout infra/ (Checkov en rapport)
+make infra-check ENV=sandbox       # un seul environnement : un contrôle Checkov en échec fait échouer la cible
+```
+
+Sur un abonnement Azure neuf, `make bootstrap-state CLOUD=azure` enregistre d'abord le fournisseur `Microsoft.Storage` (`az provider register --namespace Microsoft.Storage --wait`), sans quoi la création du compte de stockage échoue avec `SubscriptionNotFound`. L'opération est gratuite, et sans effet si le fournisseur est déjà enregistré.
+
 ## Organisation du dépôt
 
 | Dossier | Contenu |

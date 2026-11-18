@@ -1,5 +1,6 @@
 # Console sur Azure Static Web Apps, plan gratuit (module 6.8)
 terraform {
+  required_version = ">= 1.11"
   required_providers {
     azurerm = { source = "hashicorp/azurerm", version = "~> 4.50" }
     azapi   = { source = "azure/azapi", version = "~> 2.7" }
@@ -7,7 +8,6 @@ terraform {
 }
 variable "name" { type = string }
 variable "resource_group_name" { type = string }
-variable "location" { type = string }
 variable "tags" {
   type    = map(string)
   default = {}

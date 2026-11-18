@@ -1,5 +1,6 @@
 # Console : bucket S3 privé + CloudFront avec Origin Access Control (module 4.10)
 terraform {
+  required_version = ">= 1.11"
   required_providers { aws = { source = "hashicorp/aws", version = "~> 6.51" } }
 }
 variable "name" { type = string }

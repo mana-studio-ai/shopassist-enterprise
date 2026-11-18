@@ -1,6 +1,7 @@
 # API sur ECS Express Mode (module 4.9) : service Fargate + ALB HTTPS + autoscaling créés par Express Mode.
 # Ressource du provider aws pour Express Mode : nom et arguments vérifiés par le job infra-check.
 terraform {
+  required_version = ">= 1.11"
   required_providers { aws = { source = "hashicorp/aws", version = "~> 6.51" } }
 }
 variable "name" { type = string }

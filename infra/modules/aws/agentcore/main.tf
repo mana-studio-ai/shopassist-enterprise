@@ -2,6 +2,7 @@
 # interpréteur de code, identités et évaluations en ligne.
 # Les noms d'arguments suivent le provider aws figé dans versions.md ; le job CI infra-check les valide.
 terraform {
+  required_version = ">= 1.11"
   required_providers { aws = { source = "hashicorp/aws", version = "~> 6.51" } }
 }
 

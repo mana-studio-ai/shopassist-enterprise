@@ -1,5 +1,6 @@
 # Base de connaissances Bedrock sur S3 Vectors (module 4.3) : documents dans S3, index vectoriel S3 Vectors
 terraform {
+  required_version = ">= 1.11"
   required_providers { aws = { source = "hashicorp/aws", version = "~> 6.51" } }
 }
 variable "name" { type = string }
