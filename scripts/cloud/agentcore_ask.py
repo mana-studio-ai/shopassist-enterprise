@@ -144,7 +144,9 @@ def main() -> int:
         answer, line, errors = ask_agent(args.agent, args.customer, args.question)
     else:
         url = agentcore.runtime_url(arn, mcp=True)       # protocole HTTP : …/invocations?qualifier=DEFAULT
-        headers = {agentcore.SESSION_HEADER: agentcore.session_id(), **agentcore.identity_headers(args.customer),
+        # SESSION=… : même session AgentCore à chaque appel (mémoire 4.7, évaluation à la demande 5.5)
+        headers = {agentcore.SESSION_HEADER: agentcore.session_id(args.session or None),
+                   **agentcore.identity_headers(args.customer),
                    "Accept": "application/json"}
         # Module 5.1 : orchestrateur en JWT (make aws-orchestrator-jwt) -> jeton Cognito du client de démo, sinon SigV4
         bearer = token_for_customer(args.customer)

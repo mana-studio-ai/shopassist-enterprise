@@ -590,8 +590,147 @@ def traces_last(_a) -> None:
         say(f"  … {len(lines) - 17} span(s) de plus")
 
 
+# --- 5.5 Évaluations ----------------------------------------------------------------------------------
+EVAL_NAME = f"{PREFIX}_orchestrator_eval"
+EVALUATORS = ["Builtin.Helpfulness", "Builtin.Correctness", "Builtin.ToolSelectionAccuracy", "Builtin.Harmfulness"]
+LABELS = {"Builtin.Helpfulness": "Utilité", "Builtin.Correctness": "Exactitude",
+          "Builtin.ToolSelectionAccuracy": "Choix des outils", "Builtin.Harmfulness": "Innocuité"}
+
+
+def _evaluation_role() -> str:
+    """Rôle assumé par AgentCore Evaluations : lecture des spans, écriture des résultats, appel du modèle juge."""
+    iam, name, acct = client("iam"), f"{PREFIX}-evaluation-role", account_id()
+    trust = {"Version": "2012-10-17", "Statement": [{
+        "Effect": "Allow", "Principal": {"Service": "bedrock-agentcore.amazonaws.com"}, "Action": "sts:AssumeRole",
+        "Condition": {"StringEquals": {"aws:SourceAccount": acct, "aws:ResourceAccount": acct},
+                      "ArnLike": {"aws:SourceArn": [f"arn:aws:bedrock-agentcore:{REGION}:{acct}:evaluator/*",
+                                                    f"arn:aws:bedrock-agentcore:{REGION}:{acct}:online-evaluation-config/*"]}}}]}
+    try:
+        arn = iam.get_role(RoleName=name)["Role"]["Arn"]
+    except iam.exceptions.NoSuchEntityException:
+        arn = iam.create_role(RoleName=name, AssumeRolePolicyDocument=json.dumps(trust),
+                              Tags=[{"Key": "Project", "Value": PREFIX}])["Role"]["Arn"]
+    iam.put_role_policy(RoleName=name, PolicyName=f"{name}-policy", PolicyDocument=json.dumps({
+        "Version": "2012-10-17", "Statement": [
+            {"Effect": "Allow", "Action": ["logs:DescribeLogGroups", "logs:GetQueryResults", "logs:StartQuery"],
+             "Resource": "*"},
+            {"Effect": "Allow", "Action": ["logs:CreateLogGroup", "logs:CreateLogStream", "logs:PutLogEvents"],
+             "Resource": f"arn:aws:logs:{REGION}:{acct}:log-group:/aws/bedrock-agentcore/evaluations/*"},
+            {"Effect": "Allow", "Action": ["logs:DescribeIndexPolicies", "logs:PutIndexPolicy"],
+             "Resource": f"arn:aws:logs:{REGION}:{acct}:log-group:aws/spans*"},
+            {"Effect": "Allow", "Action": ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"],
+             "Resource": [f"arn:aws:bedrock:*::foundation-model/*", f"arn:aws:bedrock:*:{acct}:inference-profile/*"]}]}))
+    time.sleep(10)                                                # propagation IAM
+    return arn
+
+
+def eval_online_create(a) -> None:
+    """Évaluation en ligne de l'orchestrateur : 20 % des sessions, quatre évaluateurs intégrés."""
+    pct = float((a.rest or ["20"])[0])
+    ctl = client("bedrock-agentcore-control")
+    found = next((c for c in ctl.list_online_evaluation_configs().get("onlineEvaluationConfigs", [])
+                  if c["onlineEvaluationConfigName"] == EVAL_NAME), None)
+    if found:
+        save_state(EVAL_CONFIG_ID=found["onlineEvaluationConfigId"])
+        say(f"Évaluation en ligne {EVAL_NAME} : existe déjà ({found['status']}, {found.get('executionStatus')})")
+        return
+    known = {e["evaluatorId"] for e in ctl.list_evaluators().get("evaluators", [])}
+    evaluators = [e for e in EVALUATORS if e in known]
+    role = _evaluation_role()
+    runtime = agentcore._resolve_arn("orchestrator").rsplit("/", 1)[-1].rsplit("-", 1)[0]   # shopassist_default_orchestrator
+    groups = [g for g in ("aws/spans", _orchestrator_group())
+              if client("logs").describe_log_groups(logGroupNamePrefix=g).get("logGroups")]
+    r = ctl.create_online_evaluation_config(
+        onlineEvaluationConfigName=EVAL_NAME, description="Qualité des réponses de l'orchestrateur ShopAssist",
+        rule={"samplingConfig": {"samplingPercentage": pct}, "sessionConfig": {"sessionTimeoutMinutes": 15}},
+        dataSourceConfig={"cloudWatchLogs": {"logGroupNames": groups, "serviceNames": [f"{runtime}.DEFAULT"]}},
+        evaluators=[{"evaluatorId": e} for e in evaluators], evaluationExecutionRoleArn=role,
+        enableOnCreate=True, tags={"Project": PREFIX})
+    save_state(EVAL_CONFIG_ID=r["onlineEvaluationConfigId"])
+    say(f"Évaluation en ligne {EVAL_NAME} : {r['status']}, {pct:g} % des sessions de {runtime}")
+    say("  évaluateurs : " + ", ".join(f"{LABELS[e]} ({e.split('.')[1]})" for e in evaluators))
+    say(f"  résultats : /aws/bedrock-agentcore/evaluations/results/<config> (fin de session + 15 min)")
+    say("Coût : appels du modèle juge (facturés au token) sur les sessions échantillonnées")
+
+
+def _results(config_id: str, hours: float = 24) -> list[dict]:
+    group = f"/aws/bedrock-agentcore/evaluations/results/{config_id}"
+    rows = _insights([group], "fields @message | sort @timestamp desc | limit 1000", hours=hours)
+    out = []
+    for row in rows:
+        try:
+            rec = dict(_flatten(json.loads(row["@message"])))
+        except (ValueError, KeyError):
+            continue
+        get = lambda *keys: next((v for k, v in rec.items() for key in keys if k.endswith(key) and v not in (None, "")), None)
+        score = get("evaluation.score.value", "score.value", ".value")
+        try:
+            score = float(score)
+        except (TypeError, ValueError):
+            continue
+        out.append({"evaluator": str(get("evaluation.name", "evaluator.name", "evaluatorId") or "?"), "score": score,
+                    "label": get("evaluation.score.label", "score.label", ".label"),
+                    "explanation": get("evaluation.explanation", "explanation", "evaluation.reasoning"),
+                    "session": get("session.id", "sessionId"), "trace": get("trace.id", "traceId")})
+    return out
+
+
+def eval_results(_a) -> None:
+    """Moyenne par évaluateur sur 24 h, et la pire session avec l'explication du juge."""
+    results = _results(need("EVAL_CONFIG_ID", "aws-eval-online-create"))
+    if not results:
+        say("Aucun résultat pour l'instant : les sessions sont évaluées 15 min après leur dernier échange")
+        return
+    say(f"Évaluations en ligne (24 h) : {len(results)} résultats, {len({r['session'] for r in results})} sessions")
+    by: dict[str, list[float]] = {}
+    for r in results:
+        by.setdefault(r["evaluator"], []).append(r["score"])
+    for name, scores in sorted(by.items()):
+        label = next((v for k, v in LABELS.items() if k.split(".")[-1].lower() in name.lower().replace(" ", "")), name)
+        say(f"  {label:<18} {sum(scores) / len(scores):.2f}  ({len(scores)} évaluations)".replace(".", ",", 1))
+    worst = min(results, key=lambda r: r["score"])
+    say(f"Pire résultat : {worst['evaluator']} = {worst['score']:.2f}".replace(".", ",") + (f" ({worst['label']})" if worst["label"] else ""))
+    say(f"  session : {worst['session']}")
+    if worst["explanation"]:
+        text = " ".join(str(worst["explanation"]).split())
+        for i in range(0, min(len(text), 400), 100):
+            say(f"  {text[i:i + 100]}")
+    say("Détail : make aws-eval-ondemand SESSION=<session>")
+
+
+def eval_ondemand(a) -> None:
+    """Évaluation à la demande d'une session (identifiant de session AgentCore, ou thread_id de l'API)."""
+    if not a.rest:
+        raise SystemExit("SESSION=… requis (identifiant affiché par make aws-eval-results, ou thread_id)")
+    session = a.rest[0] if a.rest[0].startswith("shopassist-") else agentcore.session_id(a.rest[0])
+    groups = ["aws/spans", _orchestrator_group()]
+    rows = _insights(groups, "fields @timestamp, @message | filter ispresent(scope.name) and ispresent(attributes.session.id) "
+                             f'| filter attributes.session.id = "{session}" | sort @timestamp asc', hours=48)
+    spans = [json.loads(r["@message"]) for r in rows if r.get("@message", "").startswith("{")]
+    if not spans:
+        say(f"Aucun span pour la session {session[:24]}… (48 dernières heures)")
+        return
+    say(f"Session {session[:24]}… : {len(spans)} spans, {len({s.get('traceId') for s in spans})} trace(s)")
+    data = client("bedrock-agentcore")
+    for evaluator in EVALUATORS:
+        try:
+            res = data.evaluate(evaluatorId=evaluator, evaluationInput={"sessionSpans": spans})["evaluationResults"]
+        except ClientError as exc:
+            say(f"  {LABELS[evaluator]:<18} erreur : {exc.response['Error'].get('Message', '')[:80]}")
+            continue
+        for r in res[:2]:
+            if r.get("errorCode"):
+                say(f"  {LABELS[evaluator]:<18} {r['errorCode']} : {str(r.get('errorMessage'))[:70]}")
+                continue
+            value = f"{r['value']:.2f}".replace(".", ",") if r.get("value") is not None else "—"
+            say(f"  {LABELS[evaluator]:<18} {value}  {r.get('label') or ''}")
+            if r.get("explanation"):
+                say(f"      {' '.join(r['explanation'].split())[:150]}")
+
+
 # --- Entrée ------------------------------------------------------------------------------------------
 COMMANDS = {
+    "eval-online-create": eval_online_create, "eval-results": eval_results, "eval-ondemand": eval_ondemand,
     "transaction-search": transaction_search, "traces-last": traces_last,
     "iam-show": iam_show,
     "users-create": users_create, "token": token, "cognito-info": cognito_info,

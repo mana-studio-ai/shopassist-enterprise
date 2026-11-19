@@ -112,6 +112,16 @@ aws-transaction-search: ## 5.4 Active Transaction Search (une fois par compte, r
 aws-traces-last:      ## 5.4 Dernière trace de l'orchestrateur en arbre (spans, durées, tokens entree/sortie)
 	$(MANUAL5) traces-last
 
+SAMPLING ?= 20
+aws-eval-online-create: ## 5.5 Évaluation en ligne de l'orchestrateur (20 % ; Helpfulness, Correctness, ToolSelectionAccuracy, Harmfulness)
+	$(MANUAL5) eval-online-create $(SAMPLING)
+
+aws-eval-results:     ## 5.5 Moyennes par évaluateur et pire session avec l'explication du juge
+	$(MANUAL5) eval-results
+
+aws-eval-ondemand:    ## 5.5 Évaluation à la demande d'une session : make aws-eval-ondemand SESSION=…
+	$(MANUAL5) eval-ondemand $(SESSION)
+
 # ID : celui de make aws-memory-create / aws-code-interpreter-create (.aws-manual.env), ou ID=... (ressource console)
 state_id = $(or $(ID),$(shell sed -n 's/^$(1)=//p' .aws-manual.env 2>/dev/null))
 aws-set-memory:       ## 4.7 Branche la mémoire sur l'orchestrateur puis redéploie : make aws-set-memory [ID=...]
