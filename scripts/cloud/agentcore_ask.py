@@ -18,7 +18,9 @@ import httpx
 
 ROOT = Path(__file__).parents[2]
 sys.path.insert(0, str(ROOT / "core" / "domain"))
+sys.path.insert(0, str(ROOT / "scripts" / "aws"))
 from shopassist_domain import agentcore  # noqa: E402
+from cognito_users import token_for_customer  # noqa: E402
 
 MASK = re.compile(r"\d{12}")
 CHARTS = ROOT.parent / "captures" / "aws"      # dossier des captures, à côté du dépôt (hors dépôt)
@@ -142,8 +144,13 @@ def main() -> int:
         url = agentcore.runtime_url(arn, mcp=True)       # protocole HTTP : …/invocations?qualifier=DEFAULT
         headers = {agentcore.SESSION_HEADER: agentcore.session_id(), **agentcore.identity_headers(args.customer),
                    "Accept": "application/json"}
+        # Module 5.1 : orchestrateur en JWT (make aws-orchestrator-jwt) -> jeton Cognito du client de démo, sinon SigV4
+        bearer = token_for_customer(args.customer)
+        if bearer:
+            headers["Authorization"] = f"Bearer {bearer}"
+        auth = {} if bearer else {"auth": agentcore.sigv4_auth(httpx.Auth)()}
         try:
-            with httpx.Client(timeout=180, auth=agentcore.sigv4_auth(httpx.Auth)(), headers=headers) as http:
+            with httpx.Client(timeout=180, headers=headers, **auth) as http:
                 answer, line, errors = ask_orchestrator(http, url, args.customer, args.question, args.session or None)
         except httpx.HTTPError as exc:
             print(MASK.sub("…", f"Appel impossible : {exc}"), file=sys.stderr)

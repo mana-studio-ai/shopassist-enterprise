@@ -343,3 +343,37 @@ def test_version_manuelle_etat_et_masquage(tmp_path, monkeypatch, capsys):
     assert oct((tmp_path / ".aws-manual.env").stat().st_mode)[-3:] == "600"
     with pytest.raises(SystemExit, match="make aws-api-create"):
         manual.need("API_SERVICE_ARN", "aws-api-create")
+
+
+def _jwt(claims: dict) -> str:
+    import base64
+    import json
+    enc = lambda d: base64.urlsafe_b64encode(json.dumps(d).encode()).decode().rstrip("=")
+    return f"{enc({'alg': 'none'})}.{enc(claims)}.signature"
+
+
+def test_claims_du_jeton():
+    token = _jwt({"customer_id": "C001", "client_id": "console"})
+    assert agentcore.bearer_of(f"Bearer {token}") == token and agentcore.bearer_of("AWS4-HMAC-SHA256 x") is None
+    assert agentcore.jwt_claims(token)["customer_id"] == "C001" and agentcore.jwt_claims("illisible") == {}
+
+
+def test_orchestrateur_client_du_jeton_et_propagation(monkeypatch):
+    """Module 5.1 : le client vient du claim customer_id du jeton (pas du corps), et le jeton suit vers les agents."""
+    from starlette.testclient import TestClient
+    from shopassist_orchestrator import a2a_client, server
+    seen = {}
+
+    async def fake_invoke(body):
+        seen["customer"] = body.get("customer_id")
+        _, http = a2a_client.agent_http_client("agentcore://orders", body["customer_id"], 5)
+        seen["header"] = http.headers.get(agentcore.USER_TOKEN_HEADER)
+        from starlette.responses import JSONResponse
+        return JSONResponse({"ok": True})
+    monkeypatch.setattr(server, "_invoke", fake_invoke)
+    monkeypatch.setattr(agentcore, "resolve", lambda url, mcp=False: "https://runtime.example/invocations")
+    token = _jwt({"customer_id": "C001"})
+    with TestClient(server.app) as c:
+        c.post("/invocations", json={"customer_id": "C002", "question": "?"}, headers={"Authorization": f"Bearer {token}"})
+    assert seen == {"customer": "C001", "header": token}
+    assert agentcore.user_token.get() is None

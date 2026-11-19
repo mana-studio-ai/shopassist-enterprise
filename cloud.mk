@@ -69,21 +69,29 @@ aws-api-tasks:        ## 4.9 Tâches de l'API en service et leur image (après u
 aws-api-health:       ## 4.9 GET /health sur l'API déployée
 	@curl -s "$$($(PY) scripts/aws/manual.py api-url)/health"; echo
 
-aws-cognito-info:     ## URL de découverte et client de l'annuaire Cognito des clients
-	@pool=$${COGNITO_USER_POOL_ID:-$$($(TF)/aws output -raw cognito_user_pool_id)}; \
-	echo "Discovery URL : https://cognito-idp.$(AWS_REGION).amazonaws.com/$$pool/.well-known/openid-configuration"; \
-	echo "Client ID     : $${COGNITO_CLIENT_ID:-$$($(TF)/aws output -raw cognito_client_id)}"
+# --- Module 5 (méthode hybride) : scripts/aws/manual5.py -------------------------------------------------
+MANUAL5 = @$(PY) scripts/aws/manual5.py
 
-aws-token:            ## Jeton d'un client de test : make -s aws-token USER=sarah
-	@aws cognito-idp initiate-auth --auth-flow USER_PASSWORD_AUTH --client-id $${COGNITO_CLIENT_ID} \
-	  --auth-parameters USERNAME=$(USER),PASSWORD=$${TEST_PASSWORD} --query AuthenticationResult.AccessToken --output text
+aws-users-create:     ## 5.1 Clients de test sarah (C001), karim (C002), ops (OPS) ; claim customer_id dans le jeton
+	$(MANUAL5) users-create
 
-aws-invoke-raw:       ## Appel HTTPS direct de l'orchestrateur AgentCore : make aws-invoke-raw [TOKEN=...]
-	@arn=$$($(MAKE) -s aws-runtime-arn) || exit 1; enc=$$(jq -rn --arg a "$$arn" '$$a|@uri'); \
-	curl -s -w '\nHTTP %{http_code}\n' -X POST "https://bedrock-agentcore.$(AWS_REGION).amazonaws.com/runtimes/$$enc/invocations?qualifier=DEFAULT" \
-	  -H "Content-Type: application/json" $${TOKEN:+-H "Authorization: Bearer $$TOKEN"} \
-	  -H "X-Amzn-Bedrock-AgentCore-Runtime-Session-Id: demo-$$(date +%s)-0000000000000000000000" \
-	  -d '{"customer_id":"C001","question":"Où en est ma commande CMD-100001 ?"}'
+aws-cognito-info:     ## 5.1 URL de découverte et clients de l'annuaire Cognito (sans secret)
+	$(MANUAL5) cognito-info
+
+# USER est aussi la variable du shell (nom d'utilisateur du poste) : on ne la prend que sur la ligne de commande.
+TEST_USER = $(if $(filter command line,$(origin USER)),$(USER),sarah)
+aws-token:            ## 5.1 Jeton d'un client de test, à capturer : TOKEN=$$(make -s aws-token USER=sarah)
+	$(MANUAL5) token $(TEST_USER)
+
+JWT ?= on
+aws-orchestrator-jwt: ## 5.1 Entrée JWT (Cognito) sur le runtime orchestrator, puis agentcore deploy ; JWT=off pour revenir à IAM
+	$(MANUAL5) orchestrator-jwt $(JWT)
+
+aws-invoke-raw:       ## 5.1 Appel HTTPS direct de l'orchestrateur : make aws-invoke-raw [TOKEN=...] (jeton jamais affiché)
+	@TOKEN="$(TOKEN)" $(PY) scripts/aws/manual5.py invoke-raw
+
+aws-identity-list:    ## 5.1 Fournisseurs d'identifiants (sans valeur) et identités de workload
+	$(MANUAL5) identity-list
 
 # ID : celui de make aws-memory-create / aws-code-interpreter-create (.aws-manual.env), ou ID=... (ressource console)
 state_id = $(or $(ID),$(shell sed -n 's/^$(1)=//p' .aws-manual.env 2>/dev/null))

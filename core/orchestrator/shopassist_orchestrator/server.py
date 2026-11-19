@@ -13,13 +13,37 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
+from shopassist_domain import agentcore
+
 from .graph import build_graph, resume_without_checkpoint
 
 GRAPH = build_graph()
 
 
+def authenticated_customer(request: Request, body: dict) -> tuple[str | None, str | None]:
+    """Jeton JWT du client (runtime en mode CUSTOM_JWT, module 5.1) et client qu'il désigne (claim customer_id).
+
+    Le runtime a déjà vérifié le jeton (signature, émetteur, client autorisé) : on ne fait qu'en lire les claims.
+    Le client du jeton l'emporte sur celui du corps de la requête. Sans jeton (SigV4, local) : celui du corps.
+    """
+    token = agentcore.bearer_of(request.headers.get("authorization"))
+    claim = agentcore.jwt_claims(token).get("customer_id") if token else None
+    return token, claim or body.get("customer_id")
+
+
 async def invocations(request: Request) -> JSONResponse:
     body = await request.json()
+    token, customer = authenticated_customer(request, body)
+    if customer:
+        body["customer_id"] = customer
+    reset = agentcore.user_token.set(token)
+    try:
+        return await _invoke(body)
+    finally:
+        agentcore.user_token.reset(reset)
+
+
+async def _invoke(body: dict) -> JSONResponse:
     thread_id = body.get("thread_id") or f"t-{uuid.uuid4().hex[:12]}"
     cfg = {"configurable": {"thread_id": thread_id}}
     if body.get("question") == "__whoami__" and os.getenv("ALLOW_WHOAMI") == "true":

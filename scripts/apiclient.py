@@ -13,6 +13,16 @@ import yaml
 ROOT = Path(__file__).parents[1]
 
 
+def auth_headers(backend: str, customer: str) -> dict:
+    """Module 5.1 : sur AWS, orchestrateur en JWT -> jeton Cognito du client de démo (C001 = sarah…), sinon rien."""
+    if backend != "aws":
+        return {}
+    sys.path.insert(0, str(ROOT / "scripts" / "aws"))
+    from cognito_users import token_for_customer
+    token = token_for_customer(customer)
+    return {"Authorization": f"Bearer {token}"} if token else {}
+
+
 @contextlib.contextmanager
 def api_session(backend: str):
     url = os.getenv("API_URL") or yaml.safe_load((ROOT / "config" / "backends.yaml").read_text())[backend]["api_url"]

@@ -13,6 +13,8 @@ Ce module ne dépend que de botocore (importé au premier appel) : il sert à l'
 """
 from __future__ import annotations
 
+import base64
+import contextvars
 import hashlib
 import json
 import os
@@ -30,6 +32,10 @@ CUSTOMER_HEADER = "x-customer-id"
 # toujours accepté. Les deux en-têtes sont envoyés, les serveurs lisent l'un ou l'autre.
 AGENTCORE_CUSTOMER_HEADER = "X-Amzn-Bedrock-AgentCore-Runtime-Custom-Customer-Id"
 SESSION_HEADER = "X-Amzn-Bedrock-AgentCore-Runtime-Session-Id"
+# Jeton JWT du client final (module 5.1), propagé de l'orchestrateur à l'agent Commandes, qui le présente à la
+# passerelle : Policy (module 5.2) décide alors avec l'identité du client, pas avec celle du service.
+USER_TOKEN_HEADER = "X-Amzn-Bedrock-AgentCore-Runtime-Custom-User-Token"
+user_token: contextvars.ContextVar[str | None] = contextvars.ContextVar("user_token", default=None)
 _HOST = re.compile(r"^bedrock-agentcore\.([a-z0-9-]+)\.amazonaws\.com$")
 _ARN = re.compile(r"^arn:aws[a-z-]*:bedrock-agentcore:([a-z0-9-]+):\d{12}:runtime/[A-Za-z0-9_-]+$")
 
@@ -140,6 +146,32 @@ def customer_from_headers(headers: dict[bytes, bytes]) -> str | None:
     """Client authentifié transmis par l'appelant (en-tête direct en local, préfixé AgentCore en cloud)."""
     value = headers.get(CUSTOMER_HEADER.encode()) or headers.get(AGENTCORE_CUSTOMER_HEADER.lower().encode())
     return value.decode() if value else None
+
+
+def bearer_of(value: str | None) -> str | None:
+    """Jeton d'un en-tête « Authorization: Bearer … » (None sinon)."""
+    if value and value[:7].lower() == "bearer ":
+        return value[7:].strip() or None
+    return None
+
+
+def jwt_claims(token: str | None) -> dict:
+    """Claims d'un JWT, sans vérifier la signature : à n'utiliser que derrière un vérificateur (runtime AgentCore en
+    mode CUSTOM_JWT, passerelle), qui a déjà validé le jeton. Jeton illisible : {}."""
+    try:
+        payload = token.split(".")[1]
+        return json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+    except Exception:
+        return {}
+
+
+def user_token_from_headers(headers: dict[bytes, bytes]) -> str | None:
+    """Jeton du client final : en-tête propagé par l'orchestrateur, ou Authorization reçu par un runtime JWT."""
+    value = headers.get(USER_TOKEN_HEADER.lower().encode())
+    if value:
+        return value.decode()
+    auth = headers.get(b"authorization")
+    return bearer_of(auth.decode()) if auth else None
 
 
 def sigv4_headers(method: str, url: str, headers: dict[str, str], body: bytes | None, credentials=None) -> dict[str, str]:

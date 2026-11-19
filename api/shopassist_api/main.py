@@ -20,7 +20,7 @@ import uuid
 from pathlib import Path
 
 import httpx
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from langgraph.types import Command
 from pydantic import BaseModel
@@ -53,15 +53,23 @@ class RemoteOrchestrator:
     avec le rôle de l'API (tâche ECS, module 4.9) ou la session du poste (make aws-tunnel, module 4.7).
     """
 
-    def __init__(self, url: str, token: str | None, transport: httpx.AsyncBaseTransport | None = None):
+    def __init__(self, url: str, token: str | None, transport: httpx.AsyncBaseTransport | None = None,
+                 jwt: bool = False):
         self.url, self.token, self.transport = url.rstrip("/"), token, transport   # transport : tests
+        # Module 5.1 : orchestrateur en mode CUSTOM_JWT (ORCHESTRATOR_AUTH=jwt). L'API transmet le jeton du client
+        # (Authorization: Bearer …) au lieu de signer en SigV4 ; un runtime n'accepte que l'un ou l'autre.
+        self.jwt = jwt
 
-    def _endpoint(self, thread_id: str) -> tuple[str, dict, object]:
+    def _endpoint(self, thread_id: str, bearer: str | None = None) -> tuple[str, dict, object]:
         from shopassist_domain import agentcore
         if agentcore.is_agentcore_url(self.url):
             url = agentcore.resolve(self.url, mcp=True) if self.url.startswith(agentcore.SCHEME) else self.url
             # Une session AgentCore par conversation : la reprise après approbation retrouve la même microVM.
             headers = {agentcore.SESSION_HEADER: agentcore.session_id(thread_id)}
+            if self.jwt:
+                if not bearer:
+                    raise HTTPException(401, "Connexion requise : jeton du client absent (Authorization: Bearer).")
+                return url, {**headers, "Authorization": f"Bearer {bearer}"}, None
             return url, headers, agentcore.sigv4_auth(httpx.Auth)()
         return f"{self.url}/invocations", ({"Authorization": f"Bearer {self.token}"} if self.token else {}), None
 
@@ -74,7 +82,7 @@ class RemoteOrchestrator:
                 body["pending"] = pending
         else:
             body.update(customer_id=payload["customer_id"], question=payload["question"])
-        url, headers, auth = self._endpoint(body["thread_id"])
+        url, headers, auth = self._endpoint(body["thread_id"], cfg["configurable"].get("bearer"))
         opts = {k: v for k, v in (("auth", auth), ("transport", self.transport)) if v}
         async with httpx.AsyncClient(timeout=180, **opts) as c:
             r = (await c.post(url, json=body, headers=headers)).raise_for_status().json()
@@ -85,7 +93,8 @@ class RemoteOrchestrator:
         return out
 
 
-GRAPH = (RemoteOrchestrator(os.environ["ORCHESTRATOR_URL"], os.getenv("ORCHESTRATOR_TOKEN"))
+GRAPH = (RemoteOrchestrator(os.environ["ORCHESTRATOR_URL"], os.getenv("ORCHESTRATOR_TOKEN"),
+                            jwt=os.getenv("ORCHESTRATOR_AUTH") == "jwt")
          if os.getenv("ORCHESTRATOR_URL") else orchestrator.build_graph())
 PENDING: dict[str, dict] = {}       # thread_id -> demande d'approbation
 FEEDBACK: list[dict] = []
@@ -113,8 +122,19 @@ class FeedbackIn(BaseModel):
     comment: str = ""
 
 
-def _cfg(thread_id: str) -> dict:
-    return {"configurable": {"thread_id": thread_id}}
+def _cfg(thread_id: str, bearer: str | None = None) -> dict:
+    cfg = {"configurable": {"thread_id": thread_id}}
+    if bearer:
+        cfg["configurable"]["bearer"] = bearer
+    return cfg
+
+
+def bearer(request: Request | None) -> str | None:
+    """Jeton du client (Console ou scénarios connectés à Cognito), transmis tel quel à l'orchestrateur."""
+    value = request.headers.get("authorization", "") if request is not None else ""
+    if value[:7].lower() != "bearer ":
+        return None
+    return value[7:].strip() or None
 
 
 orchestrator.load_catalog_original = orchestrator.load_catalog
@@ -131,9 +151,9 @@ def _patched_catalog():
 orchestrator.load_catalog = _patched_catalog
 
 
-async def run_turn(customer_id: str, message: str, thread_id: str) -> dict:
+async def run_turn(customer_id: str, message: str, thread_id: str, token: str | None = None) -> dict:
     started = time.perf_counter()
-    out = await GRAPH.ainvoke({"customer_id": customer_id, "question": message}, _cfg(thread_id))
+    out = await GRAPH.ainvoke({"customer_id": customer_id, "question": message}, _cfg(thread_id, token))
     return _finish(out, thread_id, customer_id, started)
 
 
@@ -194,12 +214,12 @@ async def notice():
 
 
 @app.post("/chat")
-async def chat(body: ChatIn):
+async def chat(body: ChatIn, request: Request):
     thread_id = body.thread_id or f"t-{uuid.uuid4().hex[:12]}"
 
     async def events():
         yield {"event": "start", "data": json.dumps({"thread_id": thread_id})}
-        result = await run_turn(body.customer_id, body.message, thread_id)
+        result = await run_turn(body.customer_id, body.message, thread_id, bearer(request))
         for step in result["trace"]:
             yield {"event": "trace", "data": json.dumps(step, ensure_ascii=False)}
         yield {"event": "answer", "data": json.dumps(result, ensure_ascii=False)}
@@ -208,9 +228,10 @@ async def chat(body: ChatIn):
 
 
 @app.post("/chat/sync")
-async def chat_sync(body: ChatIn):
+async def chat_sync(body: ChatIn, request: Request):
     """Variante non streamée (scénarios, tests de charge, red teaming)."""
-    return await run_turn(body.customer_id, body.message, body.thread_id or f"t-{uuid.uuid4().hex[:12]}")
+    return await run_turn(body.customer_id, body.message, body.thread_id or f"t-{uuid.uuid4().hex[:12]}",
+                          bearer(request))
 
 
 @app.get("/approvals")
@@ -219,18 +240,21 @@ async def approvals():
 
 
 @app.post("/approvals/{thread_id}")
-async def decide(thread_id: str, body: ApprovalIn):
+async def decide(thread_id: str, body: ApprovalIn, request: Request):
     pending = PENDING.pop(thread_id, None)
     if pending is None:
         raise HTTPException(404, "Aucune demande en attente pour cette conversation.")
     started = time.perf_counter()
-    cfg = _cfg(thread_id)
+    cfg = _cfg(thread_id, bearer(request))
     if isinstance(GRAPH, RemoteOrchestrator):
         keep = ("type", "order_id", "amount", "customer_id", "reason")
         cfg["configurable"]["pending"] = {**{k: pending[k] for k in keep if k in pending},
                                           "trace": PENDING_TRACES.get(thread_id, [])}
     try:
         out = await GRAPH.ainvoke(Command(resume=body.model_dump()), cfg)
+    except HTTPException:
+        PENDING[thread_id] = pending       # 401 (jeton absent) : la demande reste à valider
+        raise
     except httpx.HTTPError as exc:
         # Orchestrateur distant en erreur : la demande reste en attente, l'opérateur pourra réessayer.
         PENDING[thread_id] = pending

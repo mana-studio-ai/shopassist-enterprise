@@ -119,6 +119,8 @@ def agent_http_client(url: str, customer_id: str, timeout_s: float, auth: str | 
     headers = agentcore.identity_headers(customer_id)
     if auth == "aws-sigv4" or agentcore.is_agentcore_url(url):
         headers[agentcore.SESSION_HEADER] = agentcore.session_id()
+        if token := agentcore.user_token.get():     # jeton du client final (module 5.1), pour la passerelle
+            headers[agentcore.USER_TOKEN_HEADER] = token
         return agentcore.resolve(url), httpx.AsyncClient(headers=headers, timeout=timeout_s, auth=SigV4())
     return url, httpx.AsyncClient(headers=headers, timeout=timeout_s)
 
