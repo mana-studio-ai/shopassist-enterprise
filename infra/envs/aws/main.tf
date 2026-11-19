@@ -1,4 +1,8 @@
-# Environnement AWS complet (module 5.6) : terraform init -backend-config=../../backend-aws.hcl
+# Environnement AWS complet (module 5.6) : la version manuelle des modules 4 et 5, en Terraform.
+#   terraform init -backend-config=../../backend-aws.hcl
+#   terraform apply -target=module.images   # 1. dépôts ECR et projet CodeBuild
+#   make aws-tf-images                      # 2. images arm64 construites dans CodeBuild
+#   terraform plan -out=tfplan && terraform apply tfplan   # 3. tout le reste
 
 provider "aws" {
   region = var.region
@@ -6,30 +10,18 @@ provider "aws" {
 }
 
 locals {
-  tags   = { Project = var.project, Environment = var.environment, ManagedBy = "terraform" }
-  name   = "${var.project}-${var.environment}"
-  ecr    = "${data.aws_caller_identity.me.account_id}.dkr.ecr.${var.region}.amazonaws.com"
-  images = { for c in ["orchestrator", "orders", "knowledge", "refund", "analyst", "mcp-orders"] : c => "${local.ecr}/${var.project}-${c}:${var.image_tag}" }
-  model_arns = [
-    "arn:aws:bedrock:*:${data.aws_caller_identity.me.account_id}:inference-profile/${var.model_main}",
-    "arn:aws:bedrock:*:${data.aws_caller_identity.me.account_id}:inference-profile/${var.model_small}",
-    "arn:aws:bedrock:*::foundation-model/*",
-  ]
-}
-
-data "aws_caller_identity" "me" {}
-
-resource "aws_ecr_repository" "component" {
-  for_each             = toset(concat(keys(local.images), ["api"]))
-  name                 = "${var.project}-${each.key}"
-  image_tag_mutability = "IMMUTABLE"
-  force_delete         = true
-  image_scanning_configuration { scan_on_push = true }
-}
-
-module "network" {
-  source = "../../modules/aws/network"
-  name   = local.name
+  tags = { Project = var.project, Environment = var.environment, ManagedBy = "terraform" }
+  name = "${var.project}-${var.environment}"
+  components = {
+    orchestrator = "core/orchestrator/Dockerfile"
+    orders       = "agents/orders-strands/Dockerfile"
+    knowledge    = "agents/knowledge-adk/Dockerfile"
+    refund       = "agents/refund-maf/Dockerfile"
+    analyst      = "agents/analyst/Dockerfile"
+    mcp_orders   = "mcp-servers/orders/Dockerfile"
+    api          = "api/Dockerfile"
+  }
+  runtimes = { for c, _ in local.components : c => "${module.images.registry}/${var.project}-${c}:${var.image_tag}" if c != "api" }
 }
 
 module "kms" {
@@ -37,9 +29,22 @@ module "kms" {
   name   = local.name
 }
 
+module "images" {
+  source      = "../../modules/aws/images"
+  project     = var.project
+  components  = local.components
+  kms_key_arn = module.kms.key_arn
+}
+
+module "network" {
+  source = "../../modules/aws/network"
+  count  = var.private_network ? 1 : 0
+  name   = local.name
+}
+
 module "guardrail" {
   source      = "../../modules/aws/guardrail"
-  name        = "${var.project}-guardrail"
+  name        = "${local.name}-guardrail"
   pii_action  = var.pii_action
   kms_key_arn = module.kms.key_arn
 }
@@ -51,36 +56,46 @@ module "knowledge_base" {
   kms_key_arn = module.kms.key_arn
 }
 
-module "agentcore" {
-  source               = "../../modules/aws/agentcore"
-  name                 = local.name
-  images               = local.images
-  subnet_ids           = module.network.private_subnet_ids
-  security_group_ids   = [module.network.security_group_id]
-  kms_key_arn          = module.kms.key_arn
-  model_arns           = local.model_arns
-  guardrail_arn        = module.guardrail.guardrail_arn
-  carrier_openapi_path = "${path.root}/../../../mcp-servers/carrier/openapi.yaml"
-  environment = {
-    LLM_PROVIDER        = "bedrock"
-    BEDROCK_MODEL_MAIN  = var.model_main
-    BEDROCK_MODEL_SMALL = var.model_small
-    GUARDRAIL_ID        = module.guardrail.guardrail_id
-    GUARDRAIL_VERSION   = module.guardrail.guardrail_version
-    KNOWLEDGE_BACKEND   = "bedrock-kb"
-    KNOWLEDGE_BASE_ID   = module.knowledge_base.knowledge_base_id
-  }
+module "identity" {
+  source      = "../../modules/aws/identity"
+  project     = var.project
+  kms_key_arn = module.kms.key_arn
 }
 
-module "api" {
-  source = "../../modules/aws/api_ecs_express"
-  name   = local.name
-  image  = "${local.ecr}/${var.project}-api:${var.image_tag}"
-  environment = {
-    CLOUD                    = "aws"
-    ORCHESTRATOR_RUNTIME_ARN = module.agentcore.runtime_arns["orchestrator"]
-    CORS_ORIGINS             = "*"
-  }
+module "carrier" {
+  source      = "../../modules/aws/carrier_mock"
+  project     = var.project
+  kms_key_arn = module.kms.key_arn
+}
+
+module "agentcore" {
+  source               = "../../modules/aws/agentcore"
+  project              = var.project
+  environment          = var.environment
+  images               = local.runtimes
+  repository_arns      = module.images.repository_arns
+  kms_key_arn          = module.kms.key_arn
+  model_main           = var.model_main
+  model_small          = var.model_small
+  guardrail_id         = module.guardrail.guardrail_id
+  guardrail_arn        = module.guardrail.guardrail_arn
+  guardrail_version    = module.guardrail.guardrail_version
+  knowledge_base_id    = module.knowledge_base.knowledge_base_id
+  knowledge_base_arn   = module.knowledge_base.knowledge_base_arn
+  discovery_url        = module.identity.discovery_url
+  console_client_id    = module.identity.console_client_id
+  agents_client_id     = module.identity.agents_client_id
+  agents_secret_arn    = module.identity.agents_secret_arn
+  agents_secret_name   = module.identity.agents_secret_name
+  carrier_url          = module.carrier.url
+  carrier_api_key      = module.carrier.api_key
+  carrier_openapi_path = "${path.root}/../../../mcp-servers/carrier/openapi.yaml"
+  cedar_dir            = "${path.root}/../../../agentcore/policies/cedar"
+  policy_mode          = var.policy_mode
+  evaluation_sampling  = var.evaluation_sampling
+  private_network      = var.private_network
+  subnet_ids           = var.private_network ? module.network[0].private_subnet_ids : []
+  security_group_ids   = var.private_network ? [module.network[0].security_group_id] : []
 }
 
 module "console" {
@@ -88,17 +103,26 @@ module "console" {
   name   = local.name
 }
 
-module "observability" {
-  source      = "../../modules/aws/observability"
-  name        = local.name
-  alert_email = var.alert_email
+module "api" {
+  source           = "../../modules/aws/api_ecs_express"
+  name             = local.name
+  image            = "${module.images.registry}/${var.project}-api:${var.image_tag}"
+  orchestrator_arn = module.agentcore.orchestrator_arn
+  environment = {
+    CLOUD             = "aws"
+    AWS_REGION        = var.region
+    ORCHESTRATOR_URL  = "agentcore://orchestrator" # désigné par son nom, aucun ARN dans le conteneur
+    AGENTCORE_TARGET  = var.environment
+    ORCHESTRATOR_AUTH = "jwt" # l'API transmet le jeton Cognito du client (module 5.1)
+    CORS_ORIGINS      = module.console.console_url
+  }
 }
 
 # Défi final (module 16) — décommenter après avoir poussé l'image shopassist-loyalty
 # module "loyalty" {
 #   source             = "../../modules/aws/loyalty_agent"
-#   image_uri          = "${local.ecr}/${var.project}-loyalty:${var.image_tag}"
+#   image_uri          = "${module.images.registry}/${var.project}-loyalty:${var.image_tag}"
 #   gateway_id         = module.agentcore.gateway_id
-#   subnet_ids         = module.network.private_subnet_ids
-#   security_group_ids = [module.network.security_group_id]
+#   subnet_ids         = module.network[0].private_subnet_ids
+#   security_group_ids = [module.network[0].security_group_id]
 # }

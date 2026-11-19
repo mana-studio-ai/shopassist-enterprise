@@ -211,8 +211,21 @@ aws-front-url:        ## 4.10 URL CloudFront de la Console
 aws-pause:            ## 4.10 Pause : supprime ECS Express et CloudFront (à relancer une fois la désactivation finie)
 	$(MANUAL) pause
 
-aws-destroy-manual:   ## Détruit la version manuelle AWS (pile du CLI AgentCore + ressources console listées)
-	scripts/cloud/aws-destroy-manual.sh
+aws-tf-images:        ## 5.6 Images arm64 du dernier commit construites dans CodeBuild (après terraform apply -target=module.images)
+	$(MANUAL5) tf-images
+
+aws-tf-env:           ## 5.6 Sorties Terraform -> .aws-manual.env ; AGENTCORE_TARGET=dev (commandes make aws-* sur la pile Terraform)
+	$(MANUAL5) tf-env
+
+aws-tf-console:       ## 5.6 Construit la Console et l'envoie dans le bucket Terraform (config.json : API et Cognito)
+	@cd console && npm ci --silent && npm run build --silent >/dev/null
+	$(MANUAL5) tf-console
+
+aws-kb-sync:          ## 5.6 Ingestion des documents dans la base de connaissances
+	$(MANUAL5) kb-sync
+
+aws-destroy-manual:   ## 5.6 Détruit la version manuelle AWS (modules 4 et 5) ; DRY_RUN=1 pour le plan seul
+	@DRY_RUN="$(DRY_RUN)" $(PY) scripts/aws/destroy_manual.py
 
 # --- Azure (modules 6 et 7) ----------------------------------------------------------------------------
 azure-kb-upload:      ## Compte de stockage + conteneur knowledge, envoi des 12 documents

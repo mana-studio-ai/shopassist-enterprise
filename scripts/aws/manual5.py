@@ -112,8 +112,10 @@ def users_create(_a) -> None:
         idp.add_custom_attributes(UserPoolId=pool, CustomAttributes=[
             {"Name": "customer_id", "AttributeDataType": "String", "Mutable": True,
              "StringAttributeConstraints": {"MinLength": "1", "MaxLength": "32"}}])
-    lam_arn = _token_lambda(desc["Arn"])
-    if desc.get("LambdaConfig", {}).get("PreTokenGenerationConfig", {}).get("LambdaArn") != lam_arn:
+    current = desc.get("LambdaConfig", {}).get("PreTokenGenerationConfig", {}).get("LambdaArn")
+    # Annuaire créé par Terraform (5.6) : la Lambda du claim est déjà branchée, on la garde
+    lam_arn = current if current and current.endswith(f":{PREFIX}-token-claims") else _token_lambda(desc["Arn"])
+    if current != lam_arn:
         update = {k: desc[k] for k in _POOL_KEYS if desc.get(k) not in (None, {}, "")}
         lambdas = {k: v for k, v in desc.get("LambdaConfig", {}).items() if k != "PreTokenGeneration"}
         lambdas["PreTokenGenerationConfig"] = {"LambdaVersion": "V2_0", "LambdaArn": lam_arn}
@@ -728,8 +730,123 @@ def eval_ondemand(a) -> None:
                 say(f"      {' '.join(r['explanation'].split())[:150]}")
 
 
+# --- 5.6 Terraform : images, état local, Console, base de connaissances --------------------------------
+TF_DIR = ROOT / "infra" / "envs" / "aws"
+
+
+def _tf_outputs() -> dict:
+    import subprocess
+    r = subprocess.run(["terraform", f"-chdir={TF_DIR}", "output", "-json"], capture_output=True, text=True)
+    if r.returncode != 0:
+        raise SystemExit("terraform output impossible : lancer terraform init dans infra/envs/aws")
+    return {k: v["value"] for k, v in json.loads(r.stdout or "{}").items()}
+
+
+def _set_env(key: str, value: str) -> None:
+    text = ENV.read_text() if ENV.exists() else ""
+    if re.search(rf"^{key}=", text, re.M):
+        text = re.sub(rf"^{key}=.*$", f"{key}={value}", text, flags=re.M)
+    else:
+        text = text.rstrip("\n") + f"\n{key}={value}\n"
+    ENV.write_text(text)
+    ENV.chmod(0o600)
+
+
+def tf_images(_a) -> None:
+    """Images arm64 construites dans CodeBuild à partir du dernier commit ; étiquette = commit."""
+    import subprocess
+    out = _tf_outputs()
+    bucket, project = out.get("images_bucket"), out.get("images_project")
+    if not bucket or not project:
+        raise SystemExit("Projet de construction absent : terraform apply -target=module.images")
+    tag = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--short=12", "HEAD"], capture_output=True, text=True).stdout.strip()
+    if subprocess.run(["git", "-C", str(ROOT), "diff", "--quiet", "HEAD", "--", ".", ":!agentcore/agentcore.json"]).returncode:
+        say("Attention : modifications non commitées, non incluses (l'archive part du dernier commit)")
+    archive = subprocess.run(["git", "-C", str(ROOT), "archive", "--format=zip", "HEAD"], capture_output=True, check=True).stdout
+    client("s3").put_object(Bucket=bucket, Key="source.zip", Body=archive)
+    say(f"Code du commit {tag} envoyé ({len(archive) // 1024} Ko)")
+    cb = client("codebuild")
+    build = cb.start_build(projectName=project, environmentVariablesOverride=[
+        {"name": "IMAGE_TAG", "value": tag, "type": "PLAINTEXT"}])["build"]
+    say(f"Construction CodeBuild lancée (arm64, 7 images) : 10 à 15 min")
+    phase = None
+    while True:
+        b = cb.batch_get_builds(ids=[build["id"]])["builds"][0]
+        if b.get("currentPhase") != phase:
+            phase = b.get("currentPhase")
+            say(f"  phase {phase}")
+        if b["buildStatus"] != "IN_PROGRESS":
+            break
+        time.sleep(15)
+    if b["buildStatus"] != "SUCCEEDED":
+        raise SystemExit(f"Construction : {b['buildStatus']} (journaux : /aws/codebuild/{project})")
+    (TF_DIR / "images.auto.tfvars").write_text(f'image_tag = "{tag}" # écrit par make aws-tf-images\n')
+    minutes = (b["endTime"] - b["startTime"]).total_seconds() / 60
+    say(f"Images shopassist-*:{tag} poussées en {minutes:.0f} min ; infra/envs/aws/images.auto.tfvars mis à jour")
+
+
+def tf_env(_a) -> None:
+    """Sorties Terraform -> .aws-manual.env (lu par les commandes make aws-*) et AGENTCORE_TARGET dans le .env."""
+    out = _tf_outputs()
+    if not out.get("gateway_id"):
+        raise SystemExit("Environnement Terraform incomplet : terraform apply")
+    save_state(COGNITO_USER_POOL_ID=out["cognito_user_pool_id"], COGNITO_CLIENT_ID=out["cognito_client_id"],
+               COGNITO_AGENTS_CLIENT_ID=out["cognito_agents_client_id"], GATEWAY_ID=out["gateway_id"],
+               GATEWAY_URL=out["gateway_url"], POLICY_ENGINE_ID=out["policy_engine_id"], MEMORY_ID=out["memory_id"],
+               CODE_INTERPRETER_ID=out["code_interpreter_id"], EVAL_CONFIG_ID=out["evaluation_config_id"],
+               API_URL=out["api_url"], FRONT_BUCKET=out["console_bucket"],
+               FRONT_DISTRIBUTION_ID=out["console_distribution_id"], FRONT_URL=out["console_url"],
+               ORCHESTRATOR_JWT="1", GATEWAY_CLIENT_SECRET_NAME=f"{PREFIX}/gateway-agents-client")
+    _set_env("AGENTCORE_TARGET", "dev")
+    say("Sorties Terraform rangées dans .aws-manual.env ; AGENTCORE_TARGET=dev dans le .env (runtimes shopassist_dev_*)")
+    say(f"  API      : {out['api_url']}")
+    say(f"  Console  : {out['console_url']}")
+    say(f"  Passerelle : {out['gateway_url'].split('/')[2]}")
+
+
+def tf_console(_a) -> None:
+    """Envoie la Console construite (console/dist) dans le bucket Terraform et invalide le cache CloudFront."""
+    from manual import CONTENT_TYPES
+    out = _tf_outputs()
+    dist_dir = ROOT / "console" / "dist"
+    if not (dist_dir / "index.html").exists():
+        raise SystemExit("Console non construite : cd console && npm ci && npm run build")
+    # Backend AWS et annuaire Cognito : la Console connecte le client de démo (jeton JWT, module 5.1)
+    (dist_dir / "config.json").write_text(json.dumps({"backends": {"aws": out["api_url"]},
+                                                      "cognito": {"region": REGION, "clientId": out["cognito_client_id"]}}))
+    s3 = client("s3")
+    files = [f for f in dist_dir.rglob("*") if f.is_file()]
+    for f in files:
+        key = f.relative_to(dist_dir).as_posix()
+        s3.upload_file(str(f), out["console_bucket"], key, ExtraArgs={
+            "ContentType": CONTENT_TYPES.get(f.suffix, "application/octet-stream"),
+            "CacheControl": "no-cache" if key in ("index.html", "config.json") else "public, max-age=31536000"})
+    import boto3
+    boto3.client("cloudfront").create_invalidation(DistributionId=out["console_distribution_id"], InvalidationBatch={
+        "Paths": {"Quantity": 1, "Items": ["/*"]}, "CallerReference": str(int(time.time()))})
+    say(f"Console envoyée ({len(files)} fichiers), cache CloudFront invalidé : {out['console_url']}")
+
+
+def kb_sync(_a) -> None:
+    """Ingestion des documents de la boutique dans la base de connaissances (après l'apply)."""
+    out = _tf_outputs()
+    agent = client("bedrock-agent")
+    kb, ds = out["knowledge_base_id"], out["knowledge_data_source_id"]
+    job = agent.start_ingestion_job(knowledgeBaseId=kb, dataSourceId=ds)["ingestionJob"]
+    say("Ingestion lancée (découpage hiérarchique, embeddings Titan v2, index S3 Vectors)")
+    while True:
+        j = agent.get_ingestion_job(knowledgeBaseId=kb, dataSourceId=ds, ingestionJobId=job["ingestionJobId"])["ingestionJob"]
+        if j["status"] in ("COMPLETE", "FAILED", "STOPPED"):
+            break
+        time.sleep(5)
+    st = j.get("statistics", {})
+    say(f"Ingestion : {j['status']}, {st.get('numberOfNewDocumentsIndexed', 0)} documents indexés, "
+        f"{st.get('numberOfDocumentsFailed', 0)} en échec")
+
+
 # --- Entrée ------------------------------------------------------------------------------------------
 COMMANDS = {
+    "tf-images": tf_images, "tf-env": tf_env, "tf-console": tf_console, "kb-sync": kb_sync,
     "eval-online-create": eval_online_create, "eval-results": eval_results, "eval-ondemand": eval_ondemand,
     "transaction-search": transaction_search, "traces-last": traces_last,
     "iam-show": iam_show,
