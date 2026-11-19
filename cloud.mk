@@ -93,6 +93,16 @@ aws-invoke-raw:       ## 5.1 Appel HTTPS direct de l'orchestrateur : make aws-in
 aws-identity-list:    ## 5.1 Fournisseurs d'identifiants (sans valeur) et identités de workload
 	$(MANUAL5) identity-list
 
+aws-policy-create:    ## 5.2 Moteur shopassist_policies + politiques Cedar (get_order_status générée en langage naturel)
+	$(MANUAL5) policy-create
+
+MODE ?= LOG_ONLY
+aws-policy-attach:    ## 5.2 Attache le moteur à la passerelle : make aws-policy-attach MODE=LOG_ONLY|ENFORCE
+	$(MANUAL5) policy-attach $(MODE)
+
+aws-policy-decisions: ## 5.2 Dernières décisions de Policy (allow, deny, would deny)
+	$(MANUAL5) policy-decisions
+
 # ID : celui de make aws-memory-create / aws-code-interpreter-create (.aws-manual.env), ou ID=... (ressource console)
 state_id = $(or $(ID),$(shell sed -n 's/^$(1)=//p' .aws-manual.env 2>/dev/null))
 aws-set-memory:       ## 4.7 Branche la mémoire sur l'orchestrateur puis redéploie : make aws-set-memory [ID=...]

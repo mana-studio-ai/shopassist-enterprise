@@ -157,12 +157,16 @@ def tool_steps(agent: str, r: dict, parent: dict | None = None) -> list[dict]:
     Les tokens et le coût sont ceux du tour de l'agent (un modèle ne facture pas ses outils séparément).
     """
     parent = parent or {}
-    return [{"step": "tool", "agent": agent, "name": c.get("name"), "args": c.get("args", {}),
-             "output": c.get("output"), "latency_ms": c.get("latency_ms"),
-             "customer_filter": c.get("customer_filter"), "identity_check": c.get("identity_check"),
-             "agent_model": parent.get("model"), "agent_tokens": parent.get("tokens"),
-             "agent_cost_eur": parent.get("cost_eur")}
-            for c in r.get("tool_calls") or []]
+    steps = []
+    for c in r.get("tool_calls") or []:
+        steps.append({"step": "tool", "agent": agent, "name": c.get("name"), "args": c.get("args", {}),
+                      "output": c.get("output"), "latency_ms": c.get("latency_ms"),
+                      "customer_filter": c.get("customer_filter"), "identity_check": c.get("identity_check"),
+                      "agent_model": parent.get("model"), "agent_tokens": parent.get("tokens"),
+                      "agent_cost_eur": parent.get("cost_eur")})
+        if c.get("policy"):              # décision d'AgentCore Policy sur cet appel d'outil (module 5.2)
+            steps.append({"step": "policy", "agent": agent, "decision": c["policy"], "tool": c.get("name")})
+    return steps
 
 
 async def _delegate(agent: str, state: State) -> dict:
