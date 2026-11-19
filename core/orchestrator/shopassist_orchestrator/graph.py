@@ -109,9 +109,9 @@ async def route(state: State) -> dict:
                 "trace": [step, {"step": "guardrail", "action": "blocked", "guardrail": os.getenv("GUARDRAIL_ID")}]}
     trace, known = [step], []
     if memory.memory_id():
-        known = memory.safe(memory.retrieve, state["customer_id"], state["question"], default=[]) or []
-        trace.append({"step": "memory.retrieve", "records": len(known),
-                      "detail": (known[0][:60] + ("…" if len(known[0]) > 60 else "")) if known else "aucun souvenir"})
+        counts: dict[str, int] = {}
+        known = memory.safe(memory.retrieve, state["customer_id"], state["question"], None, counts, default=[]) or []
+        trace.append({"step": "memory.retrieve", "records": len(known), "detail": memory.summary(counts)})
     # Nouveau tour : la réponse et les résultats du tour précédent (même conversation, checkpointer) sont effacés.
     return {"intent": intent, "trace": trace, "answer": "", "results": [], "memory": known}
 
@@ -162,10 +162,12 @@ def tool_steps(agent: str, r: dict, parent: dict | None = None) -> list[dict]:
         steps.append({"step": "tool", "agent": agent, "name": c.get("name"), "args": c.get("args", {}),
                       "output": c.get("output"), "latency_ms": c.get("latency_ms"),
                       "customer_filter": c.get("customer_filter"), "identity_check": c.get("identity_check"),
+                      "refused_by": c.get("refused_by"),
                       "agent_model": parent.get("model"), "agent_tokens": parent.get("tokens"),
                       "agent_cost_eur": parent.get("cost_eur")})
         if c.get("policy"):              # décision d'AgentCore Policy sur cet appel d'outil (module 5.2)
-            steps.append({"step": "policy", "agent": agent, "decision": c["policy"], "tool": c.get("name")})
+            steps.append({"step": "policy", "agent": agent, "decision": c["policy"],
+                          "tool": c.get("policy_action") or c.get("name")})
     return steps
 
 

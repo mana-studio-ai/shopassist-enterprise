@@ -25,23 +25,45 @@ caller_customer_id: contextvars.ContextVar[str | None] = contextvars.ContextVar(
 tool_calls: contextvars.ContextVar[list[dict] | None] = contextvars.ContextVar("tool_calls", default=None)
 
 
-async def _call(tool_name: str, args: dict) -> dict:
+async def _call(name: str, args: dict) -> dict:
     started = time.perf_counter()
-    record = {"name": tool_name, "args": args, "customer_filter": args.get("customer_id"), "identity_check": STRICT}
+    record = {"name": name, "args": args, "customer_filter": args.get("customer_id"), "identity_check": STRICT}
     if (calls := tool_calls.get()) is not None:
         calls.append(record)
-    result = await _call_mcp(tool_name, args)
+    try:
+        result = await _call_mcp(name, args)
+    except Exception as exc:              # la passerelle répond par une erreur JSON-RPC (refus Policy en ENFORCE)
+        text = _messages(exc)
+        if not policy_denied(text):
+            raise
+        result = {"result": text}
     output = json.dumps(result, ensure_ascii=False)
     record.update(output=output if len(output) <= 300 else output[:300] + "…",
                   latency_ms=round((time.perf_counter() - started) * 1000))
-    if POLICY_DENIED in output:          # refus d'AgentCore Policy (module 5.2) : visible dans la trace
-        record.update(policy="deny", ok=False)
-        return {"error": "Accès refusé par la politique de sécurité : cette commande n'est pas accessible."}
+    if policy_denied(output):            # 1re défense : AgentCore Policy, à la passerelle (module 5.2)
+        record.update(policy="deny", policy_action=tool_name(name), ok=False)
+        return {"error": OWN_ORDERS_ONLY + " (refus de la politique de sécurité de la passerelle)"}
+    if isinstance(result, dict) and str(result.get("error", "")).startswith(MCP_REFUSALS):
+        record.update(refused_by="mcp", ok=False)   # 2e défense : contrôle d'identité du serveur MCP
+        return {"error": OWN_ORDERS_ONLY + " (refus du serveur de commandes)"}
     return result
 
 
-# Message de la passerelle quand une politique Cedar refuse l'appel d'outil (mode ENFORCE).
-POLICY_DENIED = "AuthorizeActionException"
+# Refus d'AgentCore Policy, selon que la passerelle répond par un résultat en erreur ou une erreur JSON-RPC.
+POLICY_DENIED = ("AuthorizeActionException", "Tool Execution Denied", "policy enforcement")
+# Refus du serveur MCP en mode strict (orders_mcp.logic._check_identity).
+MCP_REFUSALS = ("Accès refusé", "Identité du client absente")
+OWN_ORDERS_ONLY = "Accès refusé : je ne peux consulter que les commandes du compte du client connecté."
+
+
+def _messages(exc: BaseException) -> str:
+    """Texte d'une erreur, sous-exceptions comprises (le client MCP les regroupe dans un ExceptionGroup)."""
+    parts = [str(exc)] + [_messages(e) for e in getattr(exc, "exceptions", ())]
+    return " | ".join(parts + ([_messages(exc.__cause__)] if exc.__cause__ else []))
+
+
+def policy_denied(text: str) -> bool:
+    return any(marker in text for marker in POLICY_DENIED)
 
 
 # Passerelle d'outils (module 4.6) : outils préfixés par le nom de leur cible (orders-tools___get_order_status).

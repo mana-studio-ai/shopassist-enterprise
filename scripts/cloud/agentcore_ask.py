@@ -43,7 +43,8 @@ def trace_line(trace: list[dict]) -> str:
         elif step == "a2a":
             parts.append(f"a2a {s.get('agent')} {'ok' if s.get('ok') else 'ko'}")
         elif step == "tool":
-            parts.append(f"tool {s.get('name')}")
+            refused = " refusé (serveur MCP)" if s.get("refused_by") == "mcp" else ""
+            parts.append(f"tool {s.get('name')}{refused}")
         elif step == "decision":
             parts.append(f"décision {s.get('decision', '')}".strip())
         elif step == "policy":
@@ -117,6 +118,7 @@ _BULLET = re.compile(r"^(\s*)\* ", re.M)
 
 def plain(text: str) -> str:
     """Réponse pour le terminal : sans gras ni italique Markdown (**, __, *), listes gardées (« * » devient « - »)."""
+    text = re.sub(r"(?m)^[ \t]{0,3}#{1,6}[ \t]*", "", text)      # titres ### retirés
     text = _BULLET.sub(r"\1- ", text)
     text = _BOLD.sub(r"\2", text)
     return _ITALIC.sub(r"\1", text)
