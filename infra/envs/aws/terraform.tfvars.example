@@ -7,3 +7,4 @@ pii_action          = "ANONYMIZE"
 policy_mode         = "ENFORCE" # ou LOG_ONLY (module 5.2)
 evaluation_sampling = 20        # % des sessions évaluées en ligne (module 5.5)
 private_network     = false     # true : VPC privé et endpoints (environ 4 €/jour, module 5.3)
+test_password       = "…"         # TEST_PASSWORD du .env (clients de test sarah, karim, ops) ; jamais commité

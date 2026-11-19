@@ -57,9 +57,10 @@ module "knowledge_base" {
 }
 
 module "identity" {
-  source      = "../../modules/aws/identity"
-  project     = var.project
-  kms_key_arn = module.kms.key_arn
+  source        = "../../modules/aws/identity"
+  project       = var.project
+  kms_key_arn   = module.kms.key_arn
+  test_password = var.test_password
 }
 
 module "carrier" {

@@ -87,6 +87,14 @@ resource "aws_ecs_express_gateway_service" "api" {
   }
   wait_for_steady_state = true
   tags                  = var.tags
-  depends_on            = [aws_iam_role_policy.task, aws_iam_role_policy_attachment.execution]
+  # La suppression retire aussi l'ALB, les groupes cibles et la mise à l'échelle : souvent plus de 20 min (délai par
+  # défaut du provider), avec le rôle d'infrastructure et ses droits encore en place jusqu'au bout.
+  timeouts {
+    create = "30m"
+    delete = "45m"
+  }
+  depends_on = [aws_iam_role_policy.task, aws_iam_role_policy_attachment.execution,
+  aws_iam_role_policy_attachment.infrastructure]
 }
-output "api_url" { value = "https://${aws_ecs_express_gateway_service.api.ingress_paths[0].endpoint}" }
+# endpoint contient déjà le schéma (https://…on.aws) : on ne l'ajoute que s'il manque
+output "api_url" { value = "https://${trimprefix(aws_ecs_express_gateway_service.api.ingress_paths[0].endpoint, "https://")}" }

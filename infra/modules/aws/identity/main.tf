@@ -12,6 +12,11 @@ terraform {
 
 variable "project" { type = string }
 variable "kms_key_arn" { type = string }
+variable "test_password" {
+  description = "Mot de passe commun des clients de test (TEST_PASSWORD du .env)"
+  type        = string
+  sensitive   = true
+}
 variable "tags" {
   type    = map(string)
   default = {}
@@ -146,6 +151,25 @@ resource "aws_secretsmanager_secret_version" "agents" {
     scope         = "${aws_cognito_resource_server.gateway.identifier}/tools"
     token_url     = "https://${aws_cognito_user_pool_domain.this.domain}.auth.${data.aws_region.current.region}.amazoncognito.com/oauth2/token"
   })
+}
+
+# Clients de test de la recette (module 5.1) : personnages fictifs, identifiant client recopié dans le jeton
+# (claim customer_id) par la Lambda token_claims. Le mot de passe est permanent (pas de changement forcé).
+locals {
+  test_users = {
+    sarah = { customer_id = "C001", name = "Sarah Martin" }
+    karim = { customer_id = "C002", name = "Karim Benali" }
+    ops   = { customer_id = "OPS", name = "Opérateur ShopAssist" }
+  }
+}
+resource "aws_cognito_user" "test" {
+  for_each       = local.test_users
+  user_pool_id   = aws_cognito_user_pool.customers.id
+  username       = each.key
+  password       = var.test_password
+  message_action = "SUPPRESS"
+  # customer_id : le provider ajoute le préfixe custom: des attributs personnalisés
+  attributes = { name = each.value.name, customer_id = each.value.customer_id }
 }
 
 output "user_pool_id" { value = aws_cognito_user_pool.customers.id }
