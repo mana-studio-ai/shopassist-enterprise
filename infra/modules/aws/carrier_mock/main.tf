@@ -75,22 +75,16 @@ resource "aws_lambda_function_url" "carrier" {
   function_name      = aws_lambda_function.carrier.function_name
   authorization_type = "NONE"
 }
-# URL publique : droits d'appel par l'URL (les deux sont exigés depuis octobre 2025)
-resource "aws_lambda_permission" "url" {
-  # checkov:skip=CKV_AWS_301:API publique de démonstration voulue, protégée par la clé d'API x-api-key
-  statement_id           = "url-publique"
-  action                 = "lambda:InvokeFunctionUrl"
-  function_name          = aws_lambda_function.carrier.function_name
-  principal              = "*"
-  function_url_auth_type = "NONE"
+# URL publique : le provider (6.x) ajoute lui-même les deux droits exigés depuis octobre 2025
+# (FunctionURLAllowPublicAccess et FunctionURLAllowInvokeAction). Les déclarer aussi faisait deux AddPermission en
+# parallèle du sien : « 409 concurrent update ». Les anciennes ressources sortent du state sans être supprimées.
+removed {
+  from = aws_lambda_permission.url
+  lifecycle { destroy = false }
 }
-resource "aws_lambda_permission" "url_invoke" {
-  # checkov:skip=CKV_AWS_301:API publique de démonstration voulue, protégée par la clé d'API x-api-key
-  statement_id             = "url-publique-invoke"
-  action                   = "lambda:InvokeFunction"
-  function_name            = aws_lambda_function.carrier.function_name
-  principal                = "*"
-  invoked_via_function_url = true
+removed {
+  from = aws_lambda_permission.url_invoke
+  lifecycle { destroy = false }
 }
 
 output "url" { value = trimsuffix(aws_lambda_function_url.carrier.function_url, "/") }

@@ -319,6 +319,9 @@ resource "aws_bedrockagentcore_policy" "tools" {
       statement = replace(file("${var.cedar_dir}/${each.value}"), "{{GATEWAY_ARN}}", aws_bedrockagentcore_gateway.tools.gateway_arn)
     }
   }
+  # Cedar ne connaît les actions « <cible>___<outil> » qu'une fois les cibles de la passerelle créées (READY, outils
+  # synchronisés : le provider attend cet état). Sans cela : « unrecognized action » et CREATE_FAILED.
+  depends_on = [aws_bedrockagentcore_gateway_target.orders, aws_bedrockagentcore_gateway_target.carrier]
 }
 
 # --- Mémoire : court terme + stratégies long terme, conservation 30 jours (RGPD) ------------------------

@@ -63,7 +63,8 @@ resource "aws_s3_object" "doc" {
   bucket   = aws_s3_bucket.docs.id
   key      = each.value
   source   = "${var.docs_path}/${each.value}"
-  etag     = filemd5("${var.docs_path}/${each.value}")
+  # Bucket chiffré en SSE-KMS : l'ETag n'y est pas le MD5 du fichier (etag = filemd5 donnerait un écart à chaque plan)
+  source_hash = filemd5("${var.docs_path}/${each.value}")
 }
 
 resource "aws_s3vectors_vector_bucket" "this" {
