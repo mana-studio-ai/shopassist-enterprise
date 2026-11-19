@@ -130,6 +130,38 @@ def pick_endpoint(entry: dict, draw: float | None = None) -> tuple[str, str]:
     return entry["url"], str(entry.get("version", "stable"))
 
 
+AGENT_TOOLS = {"orders": "Agent Commandes : statut d'une commande, suivi d'un colis, stock d'un produit.",
+               "knowledge": "Agent Connaissances : politiques de la boutique (retours, livraison, garantie), produits.",
+               "refund": "Agent Remboursement : instruction d'une demande de remboursement (règle métier).",
+               "analyst": "Agent Analyste : rapports et statistiques pour les opérateurs."}
+
+
+def tool_result_text(res: dict) -> str:
+    """Résultat de l'outil A2A tel que le lit le juge : réponse de l'agent, puis ses propres appels d'outils et leurs
+    sorties (les données sur lesquelles la réponse s'appuie)."""
+    lines = [res.get("text", "")]
+    for c in res.get("tool_calls") or []:
+        args = json.dumps(c.get("args", {}), ensure_ascii=False)
+        lines.append(f"[outil {c.get('name')} {args} → {c.get('output') or '—'}]")
+    return "\n".join(lines)
+
+
+async def _agent_tool(agent: str, url: str, customer_id: str, auth: str | None, message: str) -> dict:
+    """Module 5.5 : l'appel A2A passe par un outil LangChain. ADOT en fait un span execute_tool (arguments et
+    résultat), dans la session de l'orchestrateur : le juge voit les données de l'agent (Correctness) et l'appel
+    d'outil à noter (ToolSelectionAccuracy, évaluateur de niveau TOOL_CALL)."""
+    from langchain_core.tools import StructuredTool
+    full: dict = {}
+
+    async def run(message: str) -> str:       # le span ne garde que le texte (jamais le graphique de l'Analyste)
+        full.update(await call_agent(url, message, customer_id, auth=auth))
+        return tool_result_text(full)
+
+    tool = StructuredTool.from_function(coroutine=run, name=f"ask_{agent}_agent", description=AGENT_TOOLS.get(agent, agent))
+    await tool.ainvoke({"message": message})
+    return full
+
+
 async def _ask(agent: str, text: str, state: State) -> dict:
     entry = load_catalog()[agent]
     url, version = pick_endpoint(entry)
@@ -138,8 +170,8 @@ async def _ask(agent: str, text: str, state: State) -> dict:
         # Souvenirs : contexte non vérifié, jamais une source de vérité pour un statut, un montant ou une décision
         context = (f" Contexte non vérifié (souvenirs du client, à n'utiliser que pour personnaliser la réponse) : "
                    f"{' ; '.join(known)}.") if known else ""
-        res = await call_agent(url, f"{text} (client {state['customer_id']}){context}", state["customer_id"],
-                               auth=entry.get("auth"))
+        res = await _agent_tool(agent, url, state["customer_id"], entry.get("auth"),
+                                f"{text} (client {state['customer_id']}){context}")
         return {"agent": agent, "ok": True, "version": version, **res}
     except AgentUnavailable as exc:
         log.warning("Appel A2A vers %s en échec : %s", agent, safe_error(str(exc), 1000))

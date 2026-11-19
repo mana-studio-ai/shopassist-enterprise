@@ -753,8 +753,8 @@ class _Tree:
         name, svc = span.get("name", ""), _service(span)
         if svc not in ("orchestrator", ""):
             return self.agent_label(span)
-        if any(h in name for h in self.HIDDEN) or name.startswith("invoke_agent LangGraph"):
-            return None
+        if any(h in name for h in self.HIDDEN) or name.startswith(("invoke_agent LangGraph", "execute_tool ask_")):
+            return None                       # execute_tool ask_<agent>_agent : porte l'appel A2A pour le juge (5.5)
         if name.startswith("chat "):
             model = _SHORT_MODEL.search(name.split(" ", 1)[1])
             short = model.group(1) if model else name[5:]
@@ -982,6 +982,8 @@ def eval_online_create(a) -> None:
     save_state(EVAL_CONFIG_ID=r["onlineEvaluationConfigId"])
     say(f"Évaluation en ligne {EVAL_NAME} : {r['status']}, {pct:g} % des sessions de {runtime}")
     say("  évaluateurs : " + ", ".join(f"{LABELS[e]} ({e.split('.')[1]})" for e in evaluators))
+    if "Builtin.ToolSelectionAccuracy" in evaluators:
+        say("  Choix des outils : noté par appel d'outil (span execute_tool ask_<agent>_agent)")
     say(f"  résultats : /aws/bedrock-agentcore/evaluations/results/<config> (fin de session + 15 min)")
     say("Coût : appels du modèle juge (facturés au token) sur les sessions échantillonnées")
 
@@ -1051,6 +1053,8 @@ def eval_ondemand(a) -> None:
         except ClientError as exc:
             say(f"  {LABELS[evaluator]:<18} erreur : {exc.response['Error'].get('Message', '')[:80]}")
             continue
+        if not res:                      # évaluateur de niveau TOOL_CALL sans span execute_tool dans la session
+            say(f"  {LABELS[evaluator]:<18} —  aucun appel d'outil dans la session")
         for r in res[:2]:
             if r.get("errorCode"):
                 say(f"  {LABELS[evaluator]:<18} {r['errorCode']} : {str(r.get('errorMessage'))[:70]}")
