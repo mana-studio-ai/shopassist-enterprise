@@ -1,5 +1,5 @@
 import { Fragment, ReactNode, useEffect, useMemo, useState } from "react";
-import { Api, BACKEND_LABELS, Backends, TraceStep, Turn, formatCost, loadBackends } from "./api";
+import { Api, BACKEND_LABELS, Backends, Cognito, TraceStep, Turn, formatCost, loadBackends, loadCognito } from "./api";
 
 const CUSTOMERS = [
   { id: "C001", name: "Sarah Martin (premium)" }, { id: "C002", name: "Karim Benali" },
@@ -161,7 +161,8 @@ function Approvals({ api }: { api: Api }) {
   const [comment, setComment] = useState("");
   const load = () => api.get<Pending[]>("/approvals").then(setItems).catch(() => setItems([]));
   useEffect(() => { load(); const t = setInterval(load, 3000); return () => clearInterval(t); }, [api]);
-  const decide = async (p: Pending, approved: boolean) => { await api.post(`/approvals/${p.thread_id}`, { approved, comment }); setComment(""); load(); };
+  // Décision prise avec le jeton de l'opérateur (client OPS) quand l'orchestrateur exige un JWT (module 5.1)
+  const decide = async (p: Pending, approved: boolean) => { await api.post(`/approvals/${p.thread_id}`, { approved, comment }, "OPS"); setComment(""); load(); };
   return (
     <div className="panel">
       <h2>File d'approbation</h2>
@@ -233,8 +234,10 @@ export default function App() {
   const [backends, setBackends] = useState<Backends>({});
   const [backend, setBackend] = useState("local");
   const [tab, setTab] = useState<Tab>("Chat");
+  const [cognito, setCognito] = useState<Cognito | null>(null);
   useEffect(() => { loadBackends().then((b) => { setBackends(b); setBackend(Object.keys(b)[0] ?? "local"); }); }, []);
-  const api = useMemo(() => new Api(backends[backend] ?? ""), [backends, backend]);
+  useEffect(() => { loadCognito().then(setCognito); }, []);
+  const api = useMemo(() => new Api(backends[backend] ?? "", backend === "aws" ? cognito : null), [backends, backend, cognito]);
   const all = ["local", "local-naif", "aws", "azure", "gcp", "multicloud"];
   return (
     <div className="app">

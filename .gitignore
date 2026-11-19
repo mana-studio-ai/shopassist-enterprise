@@ -23,3 +23,7 @@ agentcore/cdk/cdk.out/
 **/*.auto.tfvars
 # Ressources de la version manuelle AWS (module 4) : identifiants locaux, jamais versionnés
 .aws-manual.env
+
+# Terraform (module 5.6) : étiquette des images et archives des Lambda, générées localement
+infra/envs/*/images.auto.tfvars
+infra/modules/aws/*/.build/

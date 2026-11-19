@@ -3,17 +3,18 @@ variable "project" {
   default = "shopassist"
 }
 variable "environment" {
-  type    = string
-  default = "dev"
+  type        = string
+  default     = "dev"
+  description = "Suffixe des noms (runtimes shopassist_dev_*) et cible AGENTCORE_TARGET des conteneurs"
 }
 variable "region" {
   type    = string
   default = "eu-central-1"
 }
-variable "alert_email" { type = string }
 variable "image_tag" {
-  type    = string
-  default = "1.0.0"
+  type        = string
+  description = "Étiquette des images (commit) : écrite dans images.auto.tfvars par make aws-tf-images"
+  default     = "latest"
 }
 variable "model_main" {
   type        = string
@@ -26,4 +27,19 @@ variable "model_small" {
 variable "pii_action" {
   type    = string
   default = "ANONYMIZE"
+}
+variable "policy_mode" {
+  type        = string
+  default     = "ENFORCE"
+  description = "Mode du moteur de politiques sur la passerelle : ENFORCE ou LOG_ONLY (module 5.2)"
+}
+variable "evaluation_sampling" {
+  type        = number
+  default     = 20
+  description = "Pourcentage des sessions de l'orchestrateur évaluées en ligne (module 5.5)"
+}
+variable "private_network" {
+  type        = bool
+  default     = false
+  description = "Runtimes dans un VPC privé avec endpoints d'interface (module 5.3) : environ 4 € par jour en plus"
 }
