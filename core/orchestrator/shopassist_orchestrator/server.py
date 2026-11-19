@@ -15,7 +15,7 @@ from starlette.routing import Route
 
 from shopassist_domain import agentcore
 
-from .graph import build_graph, resume_without_checkpoint
+from .graph import build_graph, initial_state, resume_without_checkpoint
 
 GRAPH = build_graph()
 
@@ -78,7 +78,7 @@ async def _invoke(body: dict) -> JSONResponse:
             return JSONResponse({"thread_id": thread_id, "error": "Aucune demande en attente pour ce fil."},
                                 status_code=409)
     else:
-        out = await GRAPH.ainvoke({"customer_id": body["customer_id"], "question": body["question"]}, cfg)
+        out = await GRAPH.ainvoke(initial_state(body["customer_id"], body["question"]), cfg)
     pending = out["__interrupt__"][0].value if "__interrupt__" in out else None
     return JSONResponse({"thread_id": thread_id, "intent": out.get("intent"), "answer": out.get("answer"),
                          "trace": out.get("trace", []), "pending_approval": pending})
