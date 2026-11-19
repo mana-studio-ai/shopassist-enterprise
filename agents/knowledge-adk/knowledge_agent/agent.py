@@ -1,7 +1,8 @@
 """Agent Connaissance : Google ADK. Répond sur les politiques et le catalogue, avec citation des sources.
 
-Recherche : base documentaire locale en mode local (docs/knowledge). En cloud, `search_knowledge` est branché sur
-Bedrock Knowledge Bases, Foundry IQ ou RAG Engine selon la variable KNOWLEDGE_BACKEND.
+Recherche (`search_knowledge`) selon KNOWLEDGE_BACKEND :
+- `local` (défaut) : base documentaire du dépôt (docs/knowledge), copiée dans l'image ;
+- `bedrock-kb` : Bedrock Knowledge Bases (API Retrieve, KNOWLEDGE_BASE_ID), module 4.
 """
 from __future__ import annotations
 
@@ -45,9 +46,28 @@ def _sections() -> list[tuple[str, str, str]]:
     return out
 
 
+def search_bedrock_kb(query: str, client=None) -> list[dict]:
+    """Recherche dans la Knowledge Base Bedrock : les 3 meilleurs extraits, avec le nom du document source."""
+    if client is None:
+        import boto3
+        client = boto3.client("bedrock-agent-runtime", region_name=os.getenv("AWS_REGION", "eu-central-1"))
+    r = client.retrieve(knowledgeBaseId=os.environ["KNOWLEDGE_BASE_ID"], retrievalQuery={"text": query},
+                        retrievalConfiguration={"vectorSearchConfiguration": {"numberOfResults": 3}})
+    out = []
+    for item in r.get("retrievalResults", []):
+        location = item.get("location", {})
+        uri = (location.get("s3Location") or {}).get("uri") or location.get("type", "kb")
+        out.append({"source": uri.rsplit("/", 1)[-1], "section": "", "text": item.get("content", {}).get("text", ""),
+                    "score": round(float(item.get("score", 0)), 3)})
+    return out
+
+
 def search_knowledge(query: str) -> dict:
     """Recherche dans les politiques de la boutique et les fiches produits. Renvoie les extraits avec leur source."""
     started = time.perf_counter()
+    if os.getenv("KNOWLEDGE_BACKEND", "local") == "bedrock-kb":
+        return {"results": search_bedrock_kb(query), "backend": "bedrock-kb",
+                "elapsed_ms": round((time.perf_counter() - started) * 1000, 1)}
     terms = set(_norm(query))
     scored = []
     for source, title, text in _sections():
@@ -92,8 +112,11 @@ def get_model():
     if provider == "bedrock":
         # L'ADK passe par LiteLLM pour les modèles hors Gemini (API Converse de Bedrock, identifiants AWS du poste).
         from google.adk.models.lite_llm import LiteLlm
+        from shopassist_domain.agentcore import guardrail_config
+        guard = guardrail_config()      # garde-fou du module 4.6, transmis par LiteLLM à l'API Converse
         return LiteLlm(model=f"bedrock/converse/{os.getenv('BEDROCK_MODEL_MAIN', 'eu.amazon.nova-2-lite-v1:0')}",
-                       aws_region_name=os.getenv("AWS_REGION", "eu-central-1"))
+                       aws_region_name=os.getenv("AWS_REGION", "eu-central-1"),
+                       **({"guardrailConfig": guard} if guard else {}))
     raise ValueError(f"LLM_PROVIDER non géré par l'agent Connaissance : {provider}")
 
 

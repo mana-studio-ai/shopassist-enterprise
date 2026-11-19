@@ -49,20 +49,35 @@ class RemoteOrchestrator:
     """Orchestrateur déployé (AgentCore Runtime, hosted agent Foundry, Agent Runtime) : même interface que le graphe.
 
     Activé par ORCHESTRATOR_URL. Sans cette variable, l'API embarque le graphe (développement, tests). Cf. ADR 0002.
+    Sur AgentCore : ORCHESTRATOR_URL=agentcore://orchestrator (aucun ARN dans la configuration), appel signé en SigV4
+    avec le rôle de l'API (tâche ECS, module 4.9) ou la session du poste (make aws-tunnel, module 4.7).
     """
 
-    def __init__(self, url: str, token: str | None):
-        self.url, self.token = url.rstrip("/"), token
+    def __init__(self, url: str, token: str | None, transport: httpx.AsyncBaseTransport | None = None):
+        self.url, self.token, self.transport = url.rstrip("/"), token, transport   # transport : tests
+
+    def _endpoint(self, thread_id: str) -> tuple[str, dict, object]:
+        from shopassist_domain import agentcore
+        if agentcore.is_agentcore_url(self.url):
+            url = agentcore.resolve(self.url, mcp=True) if self.url.startswith(agentcore.SCHEME) else self.url
+            # Une session AgentCore par conversation : la reprise après approbation retrouve la même microVM.
+            headers = {agentcore.SESSION_HEADER: agentcore.session_id(thread_id)}
+            return url, headers, agentcore.sigv4_auth(httpx.Auth)()
+        return f"{self.url}/invocations", ({"Authorization": f"Bearer {self.token}"} if self.token else {}), None
 
     async def ainvoke(self, payload, cfg: dict) -> dict:
         body = {"thread_id": cfg["configurable"]["thread_id"]}
         if isinstance(payload, Command):
             body["resume"] = payload.resume
+            # La demande en attente est renvoyée : l'orchestrateur termine le tour même s'il a perdu l'état du graphe.
+            if pending := cfg["configurable"].get("pending"):
+                body["pending"] = pending
         else:
             body.update(customer_id=payload["customer_id"], question=payload["question"])
-        headers = {"Authorization": f"Bearer {self.token}"} if self.token else {}
-        async with httpx.AsyncClient(timeout=120) as c:
-            r = (await c.post(f"{self.url}/invocations", json=body, headers=headers)).raise_for_status().json()
+        url, headers, auth = self._endpoint(body["thread_id"])
+        opts = {k: v for k, v in (("auth", auth), ("transport", self.transport)) if v}
+        async with httpx.AsyncClient(timeout=180, **opts) as c:
+            r = (await c.post(url, json=body, headers=headers)).raise_for_status().json()
         out = {"intent": r.get("intent"), "answer": r.get("answer") or "", "trace": r.get("trace", []),
                "question": "" if isinstance(payload, Command) else payload["question"]}
         if r.get("pending_approval"):
@@ -78,6 +93,7 @@ CONVERSATIONS: list[dict] = []     # journal des tours (en production : table de
 DRILL: dict[str, bool] = {}        # exercices d'incident actifs (module 15.3)
 DISABLED: set[str] = set()
 UPDATES: dict[str, list[dict]] = {}  # thread_id -> réponses arrivées après une décision d'opérateur
+PENDING_TRACES: dict[str, list[dict]] = {}  # thread_id -> trace du tour mis en attente (reprise sans état)
 
 
 class ChatIn(BaseModel):
@@ -142,6 +158,7 @@ def _finish(out: dict, thread_id: str, customer_id: str, started: float, resumed
             if not resumed:
                 result["cost_eur"] = turn_cost(trace)
         PENDING[thread_id] = {**pending, "thread_id": thread_id, "created_at": time.time()}
+        PENDING_TRACES[thread_id] = result["trace"]
         result["answer"] = pending.get("message") or (
             f"Votre demande de remboursement de {pending['amount']:.2f} € dépasse le seuil "
             "automatique : elle est transmise à un conseiller pour validation.")
@@ -158,7 +175,16 @@ def _finish(out: dict, thread_id: str, customer_id: str, started: float, resumed
 
 @app.get("/health")
 async def health():
-    return {"status": "ok", "cloud": CLOUD, "orchestrator": "reachable"}
+    """Santé de l'API. Orchestrateur distant sur AgentCore : son nom doit se résoudre (runtime déployé, droits IAM)."""
+    url = os.getenv("ORCHESTRATOR_URL", "")
+    state = "reachable"
+    if url.startswith("agentcore://"):
+        from shopassist_domain import agentcore
+        try:
+            agentcore.resolve(url, mcp=True)
+        except Exception:
+            state = "unreachable"
+    return {"status": "ok", "orchestrator": state}
 
 
 @app.get("/notice")
@@ -198,7 +224,19 @@ async def decide(thread_id: str, body: ApprovalIn):
     if pending is None:
         raise HTTPException(404, "Aucune demande en attente pour cette conversation.")
     started = time.perf_counter()
-    out = await GRAPH.ainvoke(Command(resume=body.model_dump()), _cfg(thread_id))
+    cfg = _cfg(thread_id)
+    if isinstance(GRAPH, RemoteOrchestrator):
+        keep = ("type", "order_id", "amount", "customer_id", "reason")
+        cfg["configurable"]["pending"] = {**{k: pending[k] for k in keep if k in pending},
+                                          "trace": PENDING_TRACES.get(thread_id, [])}
+    try:
+        out = await GRAPH.ainvoke(Command(resume=body.model_dump()), cfg)
+    except httpx.HTTPError as exc:
+        # Orchestrateur distant en erreur : la demande reste en attente, l'opérateur pourra réessayer.
+        PENDING[thread_id] = pending
+        status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else "injoignable"
+        raise HTTPException(502, f"Reprise refusée par l'orchestrateur (HTTP {status}). Demande toujours en attente.")
+    PENDING_TRACES.pop(thread_id, None)
     result = _finish(out, thread_id, pending["customer_id"], started, resumed=True)
     UPDATES.setdefault(thread_id, []).append(result)
     return result

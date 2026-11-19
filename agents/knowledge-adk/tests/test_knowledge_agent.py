@@ -64,3 +64,28 @@ def test_reponse_a2a_avec_source(agent_url):
 def test_sujet_inconnu(agent_url):
     out = asyncio.run(_ask(agent_url, "Livrez-vous sur la Lune ?"))
     assert "pas trouvé" in out
+
+
+def test_recherche_dans_la_knowledge_base(monkeypatch):
+    """KNOWLEDGE_BACKEND=bedrock-kb : API Retrieve de la Knowledge Base, extraits avec le document source."""
+    from knowledge_agent import agent
+    asked = {}
+
+    class FakeRuntime:
+        def retrieve(self, **kw):
+            asked.update(kw)
+            return {"retrievalResults": [{"content": {"text": "Vous disposez de 30 jours pour retourner un article."},
+                                          "location": {"type": "S3", "s3Location": {"uri": "s3://kb-docs/politique-retour.md"}},
+                                          "score": 0.81234}]}
+
+    monkeypatch.setenv("KNOWLEDGE_BACKEND", "bedrock-kb")
+    monkeypatch.setenv("KNOWLEDGE_BASE_ID", "KB123")
+    import boto3
+    monkeypatch.setattr(boto3, "client", lambda *a, **k: FakeRuntime())
+    out = agent.search_knowledge("politique de retour")
+    assert asked["knowledgeBaseId"] == "KB123" and asked["retrievalQuery"] == {"text": "politique de retour"}
+    assert out["backend"] == "bedrock-kb"
+    assert out["results"] == [{"source": "politique-retour.md", "section": "",
+                               "text": "Vous disposez de 30 jours pour retourner un article.", "score": 0.812}]
+    monkeypatch.setenv("KNOWLEDGE_BACKEND", "local")
+    assert any(r["source"] == "politique-retour.md" for r in agent.search_knowledge("politique de retour")["results"])

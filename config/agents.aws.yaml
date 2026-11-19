@@ -1,6 +1,8 @@
-# Catalogue AWS : agents sur AgentCore Runtime (URL écrites par make backends-refresh). Versions suivies par le canary.
+# Catalogue AWS : agents sur AgentCore Runtime, désignés par leur nom dans le projet agentcore/ (agentcore://<runtime>).
+# L'orchestrateur résout chaque nom au premier appel (shopassist_<cible>_<runtime>, ListAgentRuntimes) et signe ses
+# appels en SigV4 : aucun ARN, donc aucun numéro de compte, dans le dépôt. Versions suivies par le canary.
 agents:
-  orders:    { url: "", version: 1.2.0, protocol: "0.3", auth: aws-sigv4 }
-  knowledge: { url: "", version: 1.1.0, protocol: "1.0", auth: aws-sigv4 }
-  refund:    { url: "", version: 1.2.4, protocol: "1.0", auth: aws-sigv4 }
-  analyst:   { url: "", version: 1.0.0, protocol: "1.0", auth: aws-sigv4 }
+  orders:    { url: "agentcore://orders", version: 1.2.0, protocol: "0.3", auth: aws-sigv4 }
+  knowledge: { url: "agentcore://knowledge", version: 1.1.0, protocol: "1.0", auth: aws-sigv4 }
+  refund:    { url: "agentcore://refund", version: 1.2.4, protocol: "1.0", auth: aws-sigv4 }
+  analyst:   { url: "agentcore://analyst", version: 1.0.0, protocol: "1.0", auth: aws-sigv4 }

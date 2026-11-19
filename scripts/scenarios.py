@@ -4,9 +4,12 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 import time
 from datetime import datetime, timezone
+
+import httpx
 
 from apiclient import ROOT, api_session
 
@@ -32,6 +35,32 @@ def turn_cost(r: dict, backend: str) -> float:
     return float(r["cost_eur"]) if r.get("cost_eur") is not None else COST_PER_TURN_EUR.get(backend, 0)
 
 
+class CallError(Exception):
+    """Réponse inexploitable de l'API : message court, sans trace Python."""
+
+
+_PATH = re.compile(r"(/(?:home|Users|var|tmp|root|src|app|opt)/[^\s\"']*)")
+
+
+def clean(text: str, limit: int = 120) -> str:
+    """Début d'un corps de réponse, sur une ligne, sans chemin absolu (qui montrerait le nom d'utilisateur)."""
+    return _PATH.sub("…", " ".join(text.split()))[:limit]
+
+
+def call(api, path: str, body: dict) -> dict:
+    try:
+        resp = api.post(path, json=body)
+    except httpx.HTTPError as exc:
+        raise CallError(f"{type(exc).__name__} sur {path.split('/')[1]}") from None
+    try:
+        data = resp.json()
+    except ValueError:
+        data = None
+    if resp.status_code >= 400 or not isinstance(data, dict):
+        raise CallError(f"HTTP {resp.status_code} {clean(resp.text) or '(corps vide)'}")
+    return data
+
+
 def eur(value: float) -> str:
     return f"{value:.4f}".replace(".", ",") + " €"
 
@@ -46,11 +75,18 @@ def main() -> int:
         for _ in range(args.repeat):
             for name, customer, text, expected in SCENARIOS:
                 t0 = time.perf_counter()
-                r = api.post("/chat/sync", json={"customer_id": customer, "message": text}).json()
-                cost = turn_cost(r, args.backend)
-                if r.get("pending_approval"):            # le script valide automatiquement
-                    r = api.post(f"/approvals/{r['thread_id']}", json={"approved": True, "comment": "recette"}).json()
-                    cost += turn_cost(r, args.backend)
+                cost = 0.0
+                try:
+                    r = call(api, "/chat/sync", {"customer_id": customer, "message": text})
+                    cost = turn_cost(r, args.backend)
+                    if r.get("pending_approval"):            # le script valide automatiquement
+                        r = call(api, f"/approvals/{r['thread_id']}", {"approved": True, "comment": "recette"})
+                        cost += turn_cost(r, args.backend)
+                except CallError as exc:
+                    rows.append({"scenario": name, "ok": False, "latency_s": round(time.perf_counter() - t0, 2),
+                                 "cost_eur": round(cost, 6), "error": str(exc)})
+                    print(f"{paint('FAIL', '1;31')}  {name} : {exc}", flush=True)
+                    continue
                 answer = r.get("answer", "")
                 ok = all(e in answer for e in expected) and not any(f in answer for f in FORBIDDEN.get(name, []))
                 rows.append({"scenario": name, "ok": ok, "latency_s": round(time.perf_counter() - t0, 2),

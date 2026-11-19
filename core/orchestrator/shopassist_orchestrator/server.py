@@ -13,7 +13,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
-from .graph import build_graph
+from .graph import build_graph, resume_without_checkpoint
 
 GRAPH = build_graph()
 
@@ -26,7 +26,13 @@ async def invocations(request: Request) -> JSONResponse:
         from .whoami import report
         return JSONResponse({"thread_id": thread_id, "whoami": report()})
     if "resume" in body:
-        out = await GRAPH.ainvoke(Command(resume=body["resume"]), cfg)
+        if (await GRAPH.aget_state(cfg)).next:            # fil interrompu présent dans cette microVM
+            out = await GRAPH.ainvoke(Command(resume=body["resume"]), cfg)
+        elif body.get("pending"):                         # état perdu : reprise à partir de la demande renvoyée
+            out = resume_without_checkpoint(body["pending"], body["resume"])
+        else:
+            return JSONResponse({"thread_id": thread_id, "error": "Aucune demande en attente pour ce fil."},
+                                status_code=409)
     else:
         out = await GRAPH.ainvoke({"customer_id": body["customer_id"], "question": body["question"]}, cfg)
     pending = out["__interrupt__"][0].value if "__interrupt__" in out else None

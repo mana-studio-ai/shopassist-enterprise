@@ -2,13 +2,15 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 
 import httpx
 from google.protobuf.json_format import MessageToDict
-from a2a.client import ClientConfig, create_client
+from a2a.client import A2ACardResolver, ClientConfig, ClientFactory
+from shopassist_domain import agentcore
 from a2a.helpers.proto_helpers import get_message_text, get_artifact_text, new_text_message
-from a2a.types import Role, SendMessageRequest
+from a2a.types import Role, SendMessageRequest, TaskState
 
 
 def task_text(task) -> list[str]:
@@ -92,32 +94,81 @@ def task_data(task) -> dict:
 
 
 class AgentUnavailable(Exception):
-    """L'agent n'a pas répondu (timeout, refus d'accès, panne)."""
+    """L'agent n'a pas répondu (timeout, refus d'accès, panne) ou sa tâche a échoué."""
 
 
-async def call_agent(url: str, text: str, customer_id: str, timeout_s: float = 30.0) -> dict:
+_SECRETS = [(re.compile(r"\d{12}"), "…"),                                  # numéro de compte AWS
+            (re.compile(r"(Credential|Signature|Security-Token|Authorization)[=:]\s*\S+", re.I), r"\1=…"),
+            (re.compile(r"(?i)(bearer|token)\s+[A-Za-z0-9._~+/=-]{12,}"), r"\1 …")]
+
+
+def safe_error(text: str, limit: int = 300) -> str:
+    """Message d'erreur montrable dans la trace : sans numéro de compte, signature ni jeton, et tronqué."""
+    for pattern, repl in _SECRETS:
+        text = pattern.sub(repl, text)
+    text = " ".join(text.split())
+    return text if len(text) <= limit else text[:limit] + "…"
+
+
+SigV4 = agentcore.sigv4_auth(httpx.Auth)
+
+
+def agent_http_client(url: str, customer_id: str, timeout_s: float, auth: str | None = None) -> tuple[str, httpx.AsyncClient]:
+    """URL réelle et client HTTP d'un agent. Sur AgentCore (`agentcore://…` ou `auth: aws-sigv4`) : URL du runtime,
+    signature SigV4 (rôle d'exécution de l'orchestrateur) et identifiant de session AgentCore."""
+    headers = agentcore.identity_headers(customer_id)
+    if auth == "aws-sigv4" or agentcore.is_agentcore_url(url):
+        headers[agentcore.SESSION_HEADER] = agentcore.session_id()
+        return agentcore.resolve(url), httpx.AsyncClient(headers=headers, timeout=timeout_s, auth=SigV4())
+    return url, httpx.AsyncClient(headers=headers, timeout=timeout_s)
+
+
+async def make_client(url: str, http: httpx.AsyncClient, pin_url: bool):
+    """Client A2A. Sur AgentCore, l'Agent Card annonce l'adresse interne du conteneur (http://127.0.0.1:9000/) :
+    on la remplace par l'URL du runtime, seule joignable (et signée)."""
+    card = await A2ACardResolver(http, url).get_agent_card()
+    if pin_url:
+        for interface in card.supported_interfaces:
+            interface.url = url
+    return ClientFactory(ClientConfig(httpx_client=http, streaming=False)).create(card)
+
+
+async def call_agent(url: str, text: str, customer_id: str, timeout_s: float | None = None, auth: str | None = None) -> dict:
     """Envoie un message à un agent A2A et renvoie son texte, la latence et le protocole utilisé.
 
-    En local, l'identité du client voyage dans l'en-tête x-customer-id. En cloud, elle est remplacée
-    par un jeton délégué (AgentCore Identity, Entra, Workload Identity Federation).
+    En local, l'identité du client voyage dans l'en-tête x-customer-id. Sur AgentCore, l'appel est signé (SigV4) et
+    l'identité passe aussi dans l'en-tête X-Amzn-Bedrock-AgentCore-Runtime-Custom-Customer-Id (liste blanche).
     """
     started = time.perf_counter()
-    http = httpx.AsyncClient(headers={"x-customer-id": customer_id}, timeout=timeout_s)
+    if timeout_s is None:     # AgentCore : le premier appel démarre une microVM (démarrage à froid de l'agent appelé)
+        timeout_s = 120.0 if (auth == "aws-sigv4" or agentcore.is_agentcore_url(url)) else 30.0
+    target, http = url, None
     try:
-        client = await create_client(url, client_config=ClientConfig(httpx_client=http, streaming=False))
+        target, http = agent_http_client(url, customer_id, timeout_s, auth)
+        client = await make_client(target, http, pin_url=target != url or auth == "aws-sigv4")
         request = SendMessageRequest(message=new_text_message(text, role=Role.ROLE_USER))
         parts: list[str] = []
         data: dict = {}
         async for event in client.send_message(request):
             if event.HasField("message"):
                 parts.append(get_message_text(event.message))
+                for part in event.message.parts:      # données jointes (Analyste : étapes, graphique)
+                    if part.HasField("data") and isinstance(value := MessageToDict(part.data), dict):
+                        data.update(value)
             elif event.HasField("task"):
+                if event.task.status.state == TaskState.TASK_STATE_FAILED:
+                    detail = " ".join(task_text(event.task)) or "tâche en échec"
+                    raise AgentUnavailable(f"l'agent a échoué : {detail}")
                 parts.extend(task_text(event.task))
                 data.update(task_data(event.task))
         return {"text": "\n".join(p for p in parts if p).strip(),
                 "latency_ms": round((time.perf_counter() - started) * 1000),
-                "tool_calls": data.get("tool_calls", []), "usage": data.get("usage", {}), "model": data.get("model")}
-    except Exception as exc:  # timeouts, 401/403, connexion refusée…
-        raise AgentUnavailable(f"{url} : {exc}") from exc
+                "tool_calls": data.get("tool_calls", []), "usage": data.get("usage", {}), "model": data.get("model"),
+                "steps": data.get("steps", []), "chart_png_base64": data.get("chart_png_base64")}
+    except AgentUnavailable:
+        raise
+    except Exception as exc:  # timeouts, 401/403, connexion refusée, runtime introuvable…
+        raise AgentUnavailable(f"{type(exc).__name__} : {exc}") from exc
     finally:
-        await http.aclose()
+        if http is not None:
+            await http.aclose()

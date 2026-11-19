@@ -9,6 +9,9 @@ export async function loadBackends(): Promise<Backends> {
     const r = await fetch("/config.json");
     if (r.ok) return (await r.json()).backends as Backends;
   } catch { /* configuration absente : mode développement */ }
+  // VITE_BACKEND=aws : Console de développement branchée sur un tunnel vers un cloud (make aws-tunnel-console).
+  const named = import.meta.env.VITE_BACKEND as string | undefined;
+  if (named) return { [named]: import.meta.env.VITE_API_URL ?? "http://localhost:8080" };
   return { local: import.meta.env.VITE_API_URL ?? "http://localhost:8080",
     "local-naif": import.meta.env.VITE_API_URL_NAIVE ?? "http://localhost:8081" };
 }

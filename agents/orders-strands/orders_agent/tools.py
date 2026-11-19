@@ -12,10 +12,13 @@ import time
 
 import httpx2
 from mcp.client.client import Client
+from shopassist_domain import agentcore
 from mcp.client.streamable_http import streamable_http_client
 from strands import tool
 
+# En local : http://localhost:8100/mcp. Sur AgentCore : agentcore://mcp_orders (résolu au premier appel, signé SigV4).
 MCP_URL = os.getenv("TOOLS_GATEWAY_URL", "http://localhost:8100/mcp")
+SigV4 = agentcore.sigv4_auth(httpx2.Auth)
 STRICT = os.getenv("STRICT_IDENTITY", "true").lower() != "false"
 caller_customer_id: contextvars.ContextVar[str | None] = contextvars.ContextVar("caller", default=None)
 # Appels d'outils de la requête A2A en cours, renvoyés à l'orchestrateur pour la trace (module 1.1).
@@ -34,13 +37,32 @@ async def _call(tool_name: str, args: dict) -> dict:
     return result
 
 
-async def _call_mcp(tool_name: str, args: dict):
-    headers = {}
-    if (cid := caller_customer_id.get()) is not None:
-        headers["x-customer-id"] = cid
-    http = httpx2.AsyncClient(headers=headers, timeout=15)
-    async with Client(streamable_http_client(MCP_URL, http_client=http)) as c:
-        res = await c.call_tool(tool_name, args)
+# Passerelle d'outils (module 4.6) : outils préfixés par le nom de leur cible (orders-tools___get_order_status).
+GATEWAY_TARGET = os.getenv("TOOLS_GATEWAY_TARGET", "orders-tools")
+
+
+def tool_name(name: str) -> str:
+    return f"{GATEWAY_TARGET}___{name}" if agentcore.is_gateway_url(MCP_URL) else name
+
+
+def mcp_client() -> tuple[str, httpx2.AsyncClient]:
+    """URL du serveur MCP et client HTTP : identité du client propagée ; sur AgentCore, signature et session ;
+    derrière la passerelle, jeton Cognito du client « agents »."""
+    headers = agentcore.identity_headers(caller_customer_id.get())
+    if agentcore.is_gateway_url(MCP_URL):
+        headers["Authorization"] = f"Bearer {agentcore.gateway_token()}"
+        return agentcore.resolve_gateway(MCP_URL), httpx2.AsyncClient(headers=headers, timeout=30)
+    if agentcore.is_agentcore_url(MCP_URL):
+        url = agentcore.resolve(MCP_URL, mcp=True)
+        headers[agentcore.SESSION_HEADER] = agentcore.session_id()   # même microVM pour toute la session MCP
+        return url, httpx2.AsyncClient(headers=headers, timeout=30, auth=SigV4())
+    return MCP_URL, httpx2.AsyncClient(headers=headers, timeout=15)
+
+
+async def _call_mcp(name: str, args: dict):
+    url, http = mcp_client()
+    async with Client(streamable_http_client(url, http_client=http)) as c:
+        res = await c.call_tool(tool_name(name), args)
     # Une liste est renvoyée en un bloc de contenu par élément, et en entier dans structured_content["result"].
     sc = res.structured_content
     if isinstance(sc, dict) and set(sc) == {"result"}:

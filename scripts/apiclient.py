@@ -16,6 +16,10 @@ ROOT = Path(__file__).parents[1]
 @contextlib.contextmanager
 def api_session(backend: str):
     url = os.getenv("API_URL") or yaml.safe_load((ROOT / "config" / "backends.yaml").read_text())[backend]["api_url"]
+    if not url and backend == "aws":            # version manuelle du module 4 : URL écrite par make aws-api-create
+        state = ROOT / ".aws-manual.env"
+        if state.exists():
+            url = next((l.split("=", 1)[1] for l in state.read_text().splitlines() if l.startswith("API_URL=")), "")
     headers = {"Authorization": f"Bearer {os.environ['TEST_TOKEN']}"} if os.getenv("TEST_TOKEN") else {}
     if url:
         with httpx.Client(base_url=url, timeout=60, headers=headers) as c:

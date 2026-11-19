@@ -13,6 +13,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 
 from shopassist_domain import AccessDenied, NotFound
+from shopassist_domain.agentcore import PingMiddleware, customer_from_headers
 from . import logic
 
 STRICT = os.getenv("STRICT_IDENTITY", "true").lower() != "false"
@@ -78,16 +79,14 @@ if not STRICT:
 
 
 class IdentityMiddleware:
-    """Middleware ASGI : copie l'en-tête x-customer-id dans le contexte de la requête."""
+    """Middleware ASGI : copie le client authentifié (x-customer-id, ou l'en-tête préfixé d'AgentCore) dans le contexte."""
 
     def __init__(self, app):
         self.app = app
 
     async def __call__(self, scope, receive, send):
         if scope["type"] == "http":
-            headers = dict(scope.get("headers") or [])
-            value = headers.get(b"x-customer-id")
-            token = _caller.set(value.decode() if value else None)
+            token = _caller.set(customer_from_headers(dict(scope.get("headers") or [])))
             try:
                 return await self.app(scope, receive, send)
             finally:
@@ -99,8 +98,12 @@ def transport_security() -> TransportSecuritySettings:
     """Protection contre le DNS rebinding : seuls localhost et les hôtes de MCP_ALLOWED_HOSTS sont acceptés.
 
     Dans docker compose, les agents appellent http://mcp:8100 : MCP_ALLOWED_HOSTS=mcp:* (cf. docker-compose.yml).
+    MCP_ALLOWED_HOSTS=* désactive la vérification (AgentCore Runtime, cf. agentcore/agentcore.json).
     """
     extra = [h.strip() for h in os.getenv("MCP_ALLOWED_HOSTS", "").split(",") if h.strip()]
+    if "*" in extra:
+        # AgentCore Runtime : l'hôte reçu n'est pas connu d'avance, et le runtime authentifie déjà chaque appel.
+        return TransportSecuritySettings(enable_dns_rebinding_protection=False)
     return TransportSecuritySettings(
         enable_dns_rebinding_protection=True,
         allowed_hosts=["127.0.0.1:*", "localhost:*", "[::1]:*", *extra],
@@ -108,7 +111,7 @@ def transport_security() -> TransportSecuritySettings:
 
 
 def app():
-    return IdentityMiddleware(mcp.streamable_http_app(transport_security=transport_security()))
+    return PingMiddleware(IdentityMiddleware(mcp.streamable_http_app(transport_security=transport_security())))
 
 
 if __name__ == "__main__":
