@@ -517,3 +517,34 @@ def test_arbre_agent_etapes_utiles():
     assert [(d, lab) for d, lab, _ in rows] == [
         (0, "POST /invocations (orchestrator)"), (1, "A2A → orders"), (2, "chat nova-2-lite (décision)"),
         (2, "tool get_tracking (gateway → MCP)  policy allow"), (2, "chat nova-2-lite (réponse)")]
+
+
+def test_appel_a2a_en_outil_pour_les_evaluations(monkeypatch):
+    """Module 5.5 : l'appel A2A est un outil LangChain (span execute_tool d'ADOT) dont le résultat contient la réponse
+    de l'agent et les sorties de ses outils : le juge voit les données (Correctness) et l'appel (ToolSelectionAccuracy)."""
+    import asyncio
+    from langchain_core.callbacks import AsyncCallbackHandler
+    from shopassist_orchestrator import graph as g
+
+    seen: dict = {}
+
+    class Spy(AsyncCallbackHandler):
+        async def on_tool_start(self, serialized, input_str, **kw):
+            seen["name"] = serialized.get("name")
+
+        async def on_tool_end(self, output, **kw):
+            seen["result"] = output
+
+    async def fake(url, text, customer_id, timeout_s=None, auth=None):
+        return {"text": "En transit (Chronopost).", "latency_ms": 3, "chart_png_base64": "AAAA",
+                "tool_calls": [{"name": "get_tracking", "args": {"order_id": "CMD-100002"}, "output": '{"delay_days": 42}'}]}
+
+    monkeypatch.setattr(g, "call_agent", fake)
+    monkeypatch.setattr(g, "load_catalog", lambda: {a: {"url": "http://x"} for a in g.AGENT_TOOLS})
+    out = asyncio.run(g.build_graph().ainvoke(g.initial_state("C001", "Où est mon colis CMD-100002 ?"),
+                                              {"configurable": {"thread_id": "t-tool"}, "callbacks": [Spy()]}))
+    assert out["answer"] == "En transit (Chronopost)."
+    assert [s["step"] for s in out["trace"]][1:] == ["a2a", "tool"]
+    assert seen["name"] == "ask_orders_agent"
+    assert "En transit" in seen["result"] and 'get_tracking {"order_id": "CMD-100002"} → {"delay_days": 42}' in seen["result"]
+    assert "AAAA" not in seen["result"]                       # jamais le graphique de l'Analyste dans le span
