@@ -434,8 +434,71 @@ def policy_decisions(a) -> None:
             say(f"  {label} : {int(sum(p['Sum'] for p in pts))}")
 
 
+# --- 5.3 IAM ------------------------------------------------------------------------------------------
+def _short_resource(r: str) -> str:
+    """Ressource IAM lisible, sans numéro de compte : « profil eu.amazon.nova-2-lite-v1:0 », « garde-fou … »."""
+    if r == "*":
+        return "*"
+    m = re.match(r"arn:aws[a-z-]*:([a-z0-9-]+):([a-z0-9*-]*):(\d{12}|\*|):(.+)", r)
+    if not m:
+        return r
+    service, rest = m.group(1), m.group(4)
+    labels = [("inference-profile/", "profil "), ("foundation-model/", "modèle "), ("guardrail-profile/", "profil de garde-fou "),
+              ("guardrail/", "garde-fou "), ("knowledge-base/", "base de connaissances "), ("runtime/", "runtime "),
+              ("memory/", "mémoire "), ("code-interpreter-custom/", "code interpreter "), ("gateway/", "passerelle "),
+              ("workload-identity-directory/", "identité "), ("token-vault/", "coffre de jetons "),
+              ("secret:", "secret "), ("log-group:", "journaux "), ("repository/", "dépôt ECR ")]
+    for prefix, label in labels:
+        if rest.startswith(prefix):
+            return label + rest[len(prefix):]
+    if service == "kms" and rest.startswith("key/"):
+        return f"clé KMS {rest[4:12]}…"
+    return f"{service}:{rest}"
+
+
+def iam_show(a) -> None:
+    """Droits du rôle d'exécution d'un runtime, en résumé : actions → ressources (sans ARN complet)."""
+    agent = (a.rest or ["orders"])[0]
+    arn = agentcore._resolve_arn(agent)
+    runtime = client("bedrock-agentcore-control").get_agent_runtime(agentRuntimeId=arn.rsplit("/", 1)[-1])
+    role = runtime["roleArn"].rsplit("/", 1)[-1]
+    iam = client("iam")
+    docs = [iam.get_role_policy(RoleName=role, PolicyName=n)["PolicyDocument"]
+            for n in iam.list_role_policies(RoleName=role)["PolicyNames"]]
+    for p in iam.list_attached_role_policies(RoleName=role)["AttachedPolicies"]:
+        pol = iam.get_policy(PolicyArn=p["PolicyArn"])["Policy"]
+        docs.append(iam.get_policy_version(PolicyArn=p["PolicyArn"], VersionId=pol["DefaultVersionId"])["PolicyVersion"]["Document"])
+    grouped: dict[tuple, set] = {}
+    for doc in docs:
+        statements = doc["Statement"] if isinstance(doc["Statement"], list) else [doc["Statement"]]
+        for st in statements:
+            if st.get("Effect") != "Allow":
+                continue
+            actions = st.get("Action", [])
+            actions = [actions] if isinstance(actions, str) else actions
+            resources = st.get("Resource", [])
+            resources = [resources] if isinstance(resources, str) else resources
+            key = tuple(sorted({_short_resource(r) for r in resources}))
+            grouped.setdefault(key, set()).update(actions)
+    say(f"Runtime {agent} : rôle d'exécution, {sum(len(v) for v in grouped.values())} actions autorisées")
+    lines = []
+    for resources, actions in sorted(grouped.items(), key=lambda kv: sorted(kv[1])[0]):
+        by_service: dict[str, list[str]] = {}
+        for act in sorted(actions):
+            svc, _, name = act.partition(":")
+            by_service.setdefault(svc, []).append(name)
+        acts = " ; ".join(f"{svc}:{','.join(names)}" for svc, names in by_service.items())
+        res = ", ".join(resources[:3]) + (f" (+{len(resources) - 3})" if len(resources) > 3 else "")
+        lines.append(f"  {acts[:70]}{'…' if len(acts) > 70 else ''}\n      → {res[:90]}")
+    for line in lines[:9]:
+        say(line)
+    if len(lines) > 9:
+        say(f"  … et {len(lines) - 9} autre(s) groupe(s)")
+
+
 # --- Entrée ------------------------------------------------------------------------------------------
 COMMANDS = {
+    "iam-show": iam_show,
     "users-create": users_create, "token": token, "cognito-info": cognito_info,
     "orchestrator-jwt": orchestrator_jwt, "invoke-raw": invoke_raw, "identity-list": identity_list,
     "policy-create": policy_create, "policy-attach": policy_attach, "policy-decisions": policy_decisions,

@@ -103,6 +103,9 @@ aws-policy-attach:    ## 5.2 Attache le moteur à la passerelle : make aws-polic
 aws-policy-decisions: ## 5.2 Dernières décisions de Policy (allow, deny, would deny)
 	$(MANUAL5) policy-decisions
 
+aws-iam-show:         ## 5.3 Droits du rôle d'exécution d'un runtime, en résumé : make aws-iam-show AGENT=orders
+	$(MANUAL5) iam-show $(AGENT)
+
 # ID : celui de make aws-memory-create / aws-code-interpreter-create (.aws-manual.env), ou ID=... (ressource console)
 state_id = $(or $(ID),$(shell sed -n 's/^$(1)=//p' .aws-manual.env 2>/dev/null))
 aws-set-memory:       ## 4.7 Branche la mémoire sur l'orchestrateur puis redéploie : make aws-set-memory [ID=...]
