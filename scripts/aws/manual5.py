@@ -496,8 +496,103 @@ def iam_show(a) -> None:
         say(f"  … et {len(lines) - 9} autre(s) groupe(s)")
 
 
+# --- 5.4 Observabilité --------------------------------------------------------------------------------
+def transaction_search(_a) -> None:
+    """Transaction Search (une fois par compte) : les segments X-Ray vont dans CloudWatch Logs (aws/spans)."""
+    xray, logs = client("xray"), client("logs")
+    current = xray.get_trace_segment_destination()
+    if current.get("Destination") == "CloudWatchLogs" and current.get("Status") == "ACTIVE":
+        say("Transaction Search : déjà active (destination CloudWatch Logs, groupe aws/spans)")
+    else:
+        acct = account_id()
+        logs.put_resource_policy(policyName="shopassist-transaction-search", policyDocument=json.dumps({
+            "Version": "2012-10-17", "Statement": [{
+                "Sid": "TransactionSearchXRayAccess", "Effect": "Allow", "Principal": {"Service": "xray.amazonaws.com"},
+                "Action": "logs:PutLogEvents",
+                "Resource": [f"arn:aws:logs:{REGION}:{acct}:log-group:aws/spans:*",
+                             f"arn:aws:logs:{REGION}:{acct}:log-group:/aws/application-signals/data:*"],
+                "Condition": {"ArnLike": {"aws:SourceArn": f"arn:aws:xray:{REGION}:{acct}:*"},
+                              "StringEquals": {"aws:SourceAccount": acct}}}]}))
+        if current.get("Destination") != "CloudWatchLogs":
+            xray.update_trace_segment_destination(Destination="CloudWatchLogs")
+        say("Transaction Search : activation lancée (droit d'écriture de X-Ray dans aws/spans, destination CloudWatch Logs)")
+        say("  premières traces consultables après une dizaine de minutes")
+    rules = {r["Name"]: r for r in xray.get_indexing_rules().get("IndexingRules", [])}
+    pct = rules.get("Default", {}).get("Rule", {}).get("Probabilistic", {}).get("DesiredSamplingPercentage")
+    say(f"Indexation des spans : {pct if pct is not None else 1} % (règle Default ; toutes les traces sont conservées)")
+    say("Console : CloudWatch > GenAI Observability > Bedrock AgentCore")
+
+
+def _orchestrator_group() -> str:
+    runtime_id = agentcore._resolve_arn("orchestrator").rsplit("/", 1)[-1]
+    return f"/aws/bedrock-agentcore/runtimes/{runtime_id}-DEFAULT"
+
+
+def _insights(groups: list[str], query: str, hours: float = 6) -> list[dict]:
+    logs = client("logs")
+    groups = [g for g in groups if logs.describe_log_groups(logGroupNamePrefix=g).get("logGroups")]
+    if not groups:
+        return []
+    qid = logs.start_query(logGroupNames=groups, startTime=int(time.time() - hours * 3600), endTime=int(time.time()),
+                           queryString=query, limit=1000)["queryId"]
+    while True:
+        r = logs.get_query_results(queryId=qid)
+        if r["status"] in ("Complete", "Failed", "Cancelled", "Timeout"):
+            break
+        time.sleep(1)
+    return [{f["field"]: f["value"] for f in row} for row in r.get("results", [])]
+
+
+def _span_tokens(attrs: dict) -> tuple[int | None, int | None]:
+    def first(*keys):
+        return next((int(attrs[k]) for k in keys if str(attrs.get(k, "")).isdigit()), None)
+    return (first("gen_ai.usage.input_tokens", "gen_ai.usage.prompt_tokens", "llm.token_count.prompt"),
+            first("gen_ai.usage.output_tokens", "gen_ai.usage.completion_tokens", "llm.token_count.completion"))
+
+
+def traces_last(_a) -> None:
+    """Dernière trace de l'orchestrateur, en arbre : spans, durées et tokens (entree/sortie)."""
+    groups = ["aws/spans", _orchestrator_group()]
+    last = _insights(groups, "fields @timestamp, traceId | filter ispresent(traceId) and ispresent(spanId) "
+                             "and @message like /orchestrator/ | sort @timestamp desc | limit 1")
+    if not last:
+        say("Aucune trace de l'orchestrateur sur les 6 dernières heures (Transaction Search active ? délai ~10 min)")
+        return
+    trace_id = last[0]["traceId"]
+    rows = _insights(groups, f'fields @message | filter traceId = "{trace_id}" | limit 500')
+    spans = {}
+    for row in rows:
+        try:
+            s = json.loads(row["@message"])
+        except (ValueError, KeyError):
+            continue
+        spans[s.get("spanId")] = s
+    children: dict[str | None, list[dict]] = {}
+    for s in spans.values():
+        parent = s.get("parentSpanId") if s.get("parentSpanId") in spans else None
+        children.setdefault(parent, []).append(s)
+    say(f"Trace {trace_id[:8]}… : {len(spans)} spans")
+    lines: list[str] = []
+
+    def walk(parent, depth):
+        for s in sorted(children.get(parent, []), key=lambda x: int(x.get("startTimeUnixNano") or 0)):
+            ms = int(s.get("durationNano") or 0) / 1e6
+            entree, sortie = _span_tokens(s.get("attributes") or {})
+            tok = f"  entree {entree} / sortie {sortie}" if entree is not None or sortie is not None else ""
+            status = " ✗" if (s.get("status") or {}).get("code") == "ERROR" else ""
+            lines.append(f"{'  ' * depth}{'└ ' if depth else ''}{s.get('name', '?')[:48]}  {ms:,.0f} ms{tok}{status}"
+                         .replace(",", " "))
+            walk(s.get("spanId"), depth + 1)
+    walk(None, 0)
+    for line in lines[:17]:
+        say(f"  {line}")
+    if len(lines) > 17:
+        say(f"  … {len(lines) - 17} span(s) de plus")
+
+
 # --- Entrée ------------------------------------------------------------------------------------------
 COMMANDS = {
+    "transaction-search": transaction_search, "traces-last": traces_last,
     "iam-show": iam_show,
     "users-create": users_create, "token": token, "cognito-info": cognito_info,
     "orchestrator-jwt": orchestrator_jwt, "invoke-raw": invoke_raw, "identity-list": identity_list,

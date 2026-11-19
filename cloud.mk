@@ -106,6 +106,12 @@ aws-policy-decisions: ## 5.2 Dernières décisions de Policy (allow, deny, would
 aws-iam-show:         ## 5.3 Droits du rôle d'exécution d'un runtime, en résumé : make aws-iam-show AGENT=orders
 	$(MANUAL5) iam-show $(AGENT)
 
+aws-transaction-search: ## 5.4 Active Transaction Search (une fois par compte, relançable)
+	$(MANUAL5) transaction-search
+
+aws-traces-last:      ## 5.4 Dernière trace de l'orchestrateur en arbre (spans, durées, tokens entree/sortie)
+	$(MANUAL5) traces-last
+
 # ID : celui de make aws-memory-create / aws-code-interpreter-create (.aws-manual.env), ou ID=... (ressource console)
 state_id = $(or $(ID),$(shell sed -n 's/^$(1)=//p' .aws-manual.env 2>/dev/null))
 aws-set-memory:       ## 4.7 Branche la mémoire sur l'orchestrateur puis redéploie : make aws-set-memory [ID=...]
