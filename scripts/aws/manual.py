@@ -354,7 +354,9 @@ def api_create(a) -> None:
         {"name": "CLOUD", "value": "aws"}, {"name": "AWS_REGION", "value": REGION},
         # L'orchestrateur est désigné par son nom : aucun ARN dans la configuration du service
         {"name": "ORCHESTRATOR_URL", "value": "agentcore://orchestrator"},
-        {"name": "CORS_ORIGINS", "value": load_state().get("FRONT_URL", "*")}]}
+        {"name": "CORS_ORIGINS", "value": load_state().get("FRONT_URL", "*")}]
+        # Module 5.1 : orchestrateur en JWT, l'API transmet le jeton du client au lieu de signer en SigV4
+        + ([{"name": "ORCHESTRATOR_AUTH", "value": "jwt"}] if load_state().get("ORCHESTRATOR_JWT") == "1" else [])}
     ecs, arn = client("ecs"), load_state().get("API_SERVICE_ARN")
     common = dict(executionRoleArn=execution, taskRoleArn=task, healthCheckPath="/health", primaryContainer=container,
                   cpu="512", memory="1024", cpuArchitecture="X86_64",

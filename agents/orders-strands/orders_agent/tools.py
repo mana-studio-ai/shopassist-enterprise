@@ -47,10 +47,11 @@ def tool_name(name: str) -> str:
 
 def mcp_client() -> tuple[str, httpx2.AsyncClient]:
     """URL du serveur MCP et client HTTP : identité du client propagée ; sur AgentCore, signature et session ;
-    derrière la passerelle, jeton Cognito du client « agents »."""
+    derrière la passerelle, jeton du client final s'il a été propagé (module 5.1 : Policy décide avec son identité),
+    sinon jeton Cognito du client « agents »."""
     headers = agentcore.identity_headers(caller_customer_id.get())
     if agentcore.is_gateway_url(MCP_URL):
-        headers["Authorization"] = f"Bearer {agentcore.gateway_token()}"
+        headers["Authorization"] = f"Bearer {agentcore.user_token.get() or agentcore.gateway_token()}"
         return agentcore.resolve_gateway(MCP_URL), httpx2.AsyncClient(headers=headers, timeout=30)
     if agentcore.is_agentcore_url(MCP_URL):
         url = agentcore.resolve(MCP_URL, mcp=True)

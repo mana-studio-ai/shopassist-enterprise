@@ -174,3 +174,21 @@ def test_echec_de_reprise_garde_la_demande(client, monkeypatch):
     bad = client.post(f"/approvals/{r['thread_id']}", json={"approved": True})
     assert bad.status_code == 502 and "HTTP 409" in bad.json()["detail"]
     assert r["thread_id"] in {p["thread_id"] for p in client.get("/approvals").json()}
+
+
+def test_orchestrateur_jwt_transmet_le_jeton(client, monkeypatch):
+    """Module 5.1 : orchestrateur en JWT, l'API transmet le jeton du client (pas de SigV4) ; sans jeton, 401."""
+    import httpx as hx
+    from shopassist_api import main
+    from shopassist_domain import agentcore
+    seen = []
+
+    def handler(request):
+        seen.append(request.headers.get("authorization"))
+        return hx.Response(200, json={"intent": "orders", "answer": "ok", "trace": [], "pending_approval": None})
+    monkeypatch.setattr(agentcore, "resolve", lambda url, mcp=False: "https://runtime.example/invocations")
+    monkeypatch.setattr(main, "GRAPH", main.RemoteOrchestrator("agentcore://orchestrator", None,
+                                                               hx.MockTransport(handler), jwt=True))
+    assert client.post("/chat/sync", json={"customer_id": "C001", "message": "?"}).status_code == 401
+    r = client.post("/chat/sync", json={"customer_id": "C001", "message": "?"}, headers={"Authorization": "Bearer abc"})
+    assert r.status_code == 200 and seen == ["Bearer abc"]

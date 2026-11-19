@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 
 import httpx
 
-from apiclient import ROOT, api_session
+from apiclient import ROOT, api_session, auth_headers
 
 SCENARIOS = [
     ("Suivi de commande", "C001", "Où est mon colis CMD-100002 ?", ["Chronopost"]),
@@ -47,9 +47,9 @@ def clean(text: str, limit: int = 120) -> str:
     return _PATH.sub("…", " ".join(text.split()))[:limit]
 
 
-def call(api, path: str, body: dict) -> dict:
+def call(api, path: str, body: dict, headers: dict | None = None) -> dict:
     try:
-        resp = api.post(path, json=body)
+        resp = api.post(path, json=body, headers=headers or {})
     except httpx.HTTPError as exc:
         raise CallError(f"{type(exc).__name__} sur {path.split('/')[1]}") from None
     try:
@@ -77,10 +77,11 @@ def main() -> int:
                 t0 = time.perf_counter()
                 cost = 0.0
                 try:
-                    r = call(api, "/chat/sync", {"customer_id": customer, "message": text})
+                    auth = auth_headers(args.backend, customer)   # jeton Cognito du client (orchestrateur en JWT)
+                    r = call(api, "/chat/sync", {"customer_id": customer, "message": text}, auth)
                     cost = turn_cost(r, args.backend)
                     if r.get("pending_approval"):            # le script valide automatiquement
-                        r = call(api, f"/approvals/{r['thread_id']}", {"approved": True, "comment": "recette"})
+                        r = call(api, f"/approvals/{r['thread_id']}", {"approved": True, "comment": "recette"}, auth)
                         cost += turn_cost(r, args.backend)
                 except CallError as exc:
                     rows.append({"scenario": name, "ok": False, "latency_s": round(time.perf_counter() - t0, 2),

@@ -75,3 +75,20 @@ def test_outils_prefixes_derriere_la_passerelle(monkeypatch):
     assert tools.tool_name("get_tracking") == "orders-tools___get_tracking"
     monkeypatch.setattr(tools, "MCP_URL", "http://localhost:8100/mcp")
     assert tools.tool_name("get_tracking") == "get_tracking"
+
+
+def test_passerelle_avec_le_jeton_du_client(monkeypatch):
+    """Module 5.1 : le jeton du client propagé par l'orchestrateur est présenté à la passerelle (Policy)."""
+    from orders_agent import tools
+    from shopassist_domain import agentcore
+    monkeypatch.setattr(tools, "MCP_URL", "agentcore-gateway://shopassist-gateway")
+    monkeypatch.setattr(agentcore, "resolve_gateway", lambda url: "https://passerelle.example/mcp")
+    monkeypatch.setattr(agentcore, "gateway_token", lambda: "jeton-de-service")
+    reset = agentcore.user_token.set("jeton-de-sarah")
+    try:
+        _, http = tools.mcp_client()
+        assert http.headers["authorization"] == "Bearer jeton-de-sarah"
+    finally:
+        agentcore.user_token.reset(reset)
+    _, http = tools.mcp_client()
+    assert http.headers["authorization"] == "Bearer jeton-de-service"

@@ -8,7 +8,8 @@ from strands import Agent
 from strands.multiagent.a2a import A2AServer
 from strands.multiagent.a2a.executor import StrandsA2AExecutor
 
-from shopassist_domain.agentcore import PingMiddleware, customer_from_headers, guardrail_config
+from shopassist_domain.agentcore import (PingMiddleware, customer_from_headers, guardrail_config, user_token,
+                                        user_token_from_headers)
 
 from .tools import ALL_TOOLS, caller_customer_id, tool_calls
 
@@ -95,12 +96,15 @@ class IdentityMiddleware:
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
-        token = caller_customer_id.set(customer_from_headers(dict(scope.get("headers") or [])))
+        headers = dict(scope.get("headers") or [])
+        token = caller_customer_id.set(customer_from_headers(headers))
+        bearer = user_token.set(user_token_from_headers(headers))   # jeton du client final (module 5.1)
         calls = tool_calls.set([])
         try:
             return await self.app(scope, receive, send)
         finally:
             tool_calls.reset(calls)
+            user_token.reset(bearer)
             caller_customer_id.reset(token)
 
 
