@@ -844,9 +844,41 @@ def kb_sync(_a) -> None:
         f"{st.get('numberOfDocumentsFailed', 0)} en échec")
 
 
+# --- 5.7 Coûts ----------------------------------------------------------------------------------------
+def costs(a) -> None:
+    """Coût par service depuis le 18/11 (Cost Explorer), filtré sur l'étiquette Project=shopassist."""
+    import datetime as dt
+    start = (a.rest or ["2026-11-18"])[0]
+    end = (dt.date.today() + dt.timedelta(days=1)).isoformat()
+    ce = client("ce")
+    try:
+        tag = ce.list_cost_allocation_tags(TagKeys=["Project"]).get("CostAllocationTags", [])
+        if not tag or tag[0].get("Status") != "Active":
+            say("Étiquette Project non activée pour la facturation (Billing > Cost allocation tags) : filtre vide")
+    except ClientError:
+        pass
+    rate = 0.86      # USD -> EUR, même taux que config/prices.yaml
+    for label, flt in (("Project=shopassist", {"Tags": {"Key": "Project", "Values": [PREFIX]}}), ("tout le compte", None)):
+        kw = {"Filter": flt} if flt else {}
+        r = ce.get_cost_and_usage(TimePeriod={"Start": start, "End": end}, Granularity="MONTHLY",
+                                  Metrics=["UnblendedCost"], GroupBy=[{"Type": "DIMENSION", "Key": "SERVICE"}], **kw)
+        totals: dict[str, float] = {}
+        for period in r["ResultsByTime"]:
+            for g in period["Groups"]:
+                totals[g["Keys"][0]] = totals.get(g["Keys"][0], 0) + float(g["Metrics"]["UnblendedCost"]["Amount"])
+        total = sum(totals.values())
+        fr = lambda v: f"{v:.2f}".replace(".", ",")
+        say(f"Coûts du {dt.date.fromisoformat(start):%d/%m} au {dt.date.today():%d/%m} ({label}) : "
+            f"{fr(total * rate)} € ({fr(total)} $)")
+        for service, usd in sorted(totals.items(), key=lambda kv: -kv[1])[:7]:
+            if usd >= 0.005:
+                say(f"  {service[:44]:<44} {usd * rate:>7.2f} €".replace(".", ","))
+    say("Cost Explorer : données mises à jour toutes les 24 h environ ; chaque requête API coûte 0,01 $")
+
+
 # --- Entrée ------------------------------------------------------------------------------------------
 COMMANDS = {
-    "tf-images": tf_images, "tf-env": tf_env, "tf-console": tf_console, "kb-sync": kb_sync,
+    "tf-images": tf_images, "tf-env": tf_env, "tf-console": tf_console, "kb-sync": kb_sync, "costs": costs,
     "eval-online-create": eval_online_create, "eval-results": eval_results, "eval-ondemand": eval_ondemand,
     "transaction-search": transaction_search, "traces-last": traces_last,
     "iam-show": iam_show,
