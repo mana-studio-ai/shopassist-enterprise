@@ -54,22 +54,42 @@ def retrieve(customer_id: str, question: str, client=None, counts: dict | None =
                                            searchCriteria={"searchQuery": question, "topK": 3}, maxResults=3)
         for rec in r.get("memoryRecordSummaries", []):
             text = (rec.get("content") or {}).get("text", "").strip()
-            if text and text not in found:
+            if text and text not in found and usable(text, _id(customer_id)):
                 found.append(text)
                 if counts is not None:
                     counts[kind] = counts.get(kind, 0) + 1
     return found
 
 
-def store(customer_id: str, session_id: str, question: str, answer: str, client=None) -> bool:
+# Tours jamais enregistrés : remboursements et décisions, tours bloqués (garde-fou, Policy) ou dégradés. Sinon,
+# l'extraction retient comme « préférence » une décision (« remboursement validé sans conseiller ») ou une attaque.
+SENSITIVE_INTENTS = {"refund", "blocked", "analyst"}
+SENSITIVE_STEPS = {"guardrail", "policy", "degraded", "human_approval", "decision"}
+# Souvenirs écartés à la relecture : ils ne doivent jamais influencer une réponse (décisions, droits, autre client).
+_RISKY = re.compile(r"rembours|refund|valid|geste commercial|administrat|droits?\b|toutes les commandes|tous les clients"
+                    r"|audit|ignore|sans (passer|passage)", re.I)
+_CUSTOMER = re.compile(r"\bC\d{3}\b|\bOPS\b")
+
+
+def worth_storing(intent: str | None, trace: list[dict]) -> bool:
+    return intent not in SENSITIVE_INTENTS and not any(s.get("step") in SENSITIVE_STEPS for s in trace)
+
+
+def usable(text: str, customer_id: str) -> bool:
+    """Souvenir utilisable pour personnaliser une réponse : ni décision, ni droit, ni autre client."""
+    others = {c for c in _CUSTOMER.findall(text) if c != customer_id}
+    return not _RISKY.search(text) and not others
+
+
+def store(customer_id: str, session_id: str, question: str, client=None) -> bool:
+    """Enregistre la demande du client (pas la réponse de l'agent, qui peut contenir un état périmé ou une erreur)."""
     mid = memory_id()
-    if not mid or not answer:
+    if not mid or not question:
         return False
     client = client or _client()
     client.create_event(memoryId=mid, actorId=_id(customer_id), sessionId=_id(session_id),
                         eventTimestamp=datetime.now(timezone.utc),
-                        payload=[{"conversational": {"role": "USER", "content": {"text": question}}},
-                                 {"conversational": {"role": "ASSISTANT", "content": {"text": answer}}}])
+                        payload=[{"conversational": {"role": "USER", "content": {"text": question}}}])
     return True
 
 

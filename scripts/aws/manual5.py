@@ -661,6 +661,46 @@ _RUNTIME = re.compile(r"runtime(?:%2F|/)[a-z]+_[a-z0-9]+_([a-z_]+)-")
 _SHORT_MODEL = re.compile(r"(?:eu|us|global)\.amazon\.(nova-[a-z0-9-]+?)(?:-v\d.*)?$")
 
 
+def _model_of(span: dict) -> str:
+    """Identifiant du modèle d'un span d'appel : attribut gen_ai.request.model, sinon fin du nom du span."""
+    a = span.get("attributes") or {}
+    model = str(a.get("gen_ai.request.model") or "")
+    name = span.get("name", "")
+    if not model and (name.startswith("chat ") or name.startswith("generate_content ")):
+        model = name.split(" ", 1)[1].rsplit("/", 1)[-1]
+    model = model.rsplit("/", 1)[-1]                 # ADK (LiteLLM) : bedrock/converse/eu.amazon.nova-…
+    return model if "nova" in model or "." in model else ""
+
+
+def _cost_eur(model: str, entree: int, sortie: int) -> float:
+    import yaml
+    prices = yaml.safe_load((ROOT / "config" / "prices.yaml").read_text())
+    entry = (prices.get("by_model") or {}).get(model)
+    if not entry:
+        return 0.0
+    return (entree * entry["in_usd"] + sortie * entry["out_usd"]) / 1e6 * float(prices.get("usd_eur", 1.0))
+
+
+def _gateway_decisions(start_ms: int, end_ms: int) -> list[tuple[float, str, str]]:
+    """Décisions de Policy (heure, outil, ALLOW/DENY) des appels d'outils de la passerelle sur une fenêtre."""
+    group = load_state().get("GATEWAY_LOG_GROUP")
+    if not group:
+        return []
+    reqs: dict[str, dict] = {}
+    for e in client("logs").filter_log_events(logGroupName=group, startTime=start_ms - 2000, endTime=end_ms + 2000,
+                                              limit=500).get("events", []):
+        try:
+            rec = json.loads(e["message"])
+        except ValueError:
+            continue
+        body, r = rec.get("body") or {}, reqs.setdefault(rec.get("request_id"), {})
+        if m := re.search(r"name=[\w-]+___([\w-]+)", str(body.get("requestBody", ""))):
+            r["tool"] = m.group(1)
+        if isinstance(body.get("policy"), dict):
+            r["decision"], r["ts"] = body["policy"].get("decision"), e["timestamp"] / 1000
+    return [(r["ts"], r["tool"], r["decision"]) for r in reqs.values() if r.get("tool") and r.get("decision")]
+
+
 def _service(span: dict) -> str:
     name = (span.get("resource") or {}).get("attributes", {}).get("service.name", "")
     m = re.match(r"[a-z]+_[a-z0-9]+_([a-z_]+)\.", name)
@@ -691,16 +731,35 @@ class _Tree:
             yield c
             yield from self.descendants(c)
 
+    def agent_label(self, span: dict) -> str | None:
+        """Spans d'un agent appelé en A2A : seules les étapes utiles (modèle, outil, base, garde-fou) sont gardées."""
+        name = span.get("name", "")
+        model = _model_of(span)
+        if model and (name.startswith("chat ") or name.startswith("generate_content")):
+            m = _SHORT_MODEL.search(model)
+            return f"chat {m.group(1) if m else model}"
+        if name.startswith("execute_tool "):
+            tool = name.split(" ", 1)[1]
+            via = any("tools/call" in d.get("name", "") for d in self.descendants(span))
+            return f"tool {tool}" + (" (gateway → MCP)" if via else "")
+        if name.endswith("Agent Runtime.Retrieve"):
+            return "base de connaissances (Retrieve)"
+        if "ApplyGuardrail" in name:
+            return "garde-fou"
+        return None
+
     def label(self, span: dict) -> str | None:
         """Nom affiché, ou None pour masquer le span (ses enfants remontent d'un niveau)."""
         name, svc = span.get("name", ""), _service(span)
+        if svc not in ("orchestrator", ""):
+            return self.agent_label(span)
         if any(h in name for h in self.HIDDEN) or name.startswith("invoke_agent LangGraph"):
             return None
         if name.startswith("chat "):
             model = _SHORT_MODEL.search(name.split(" ", 1)[1])
             short = model.group(1) if model else name[5:]
             return f"chat {short}" + (" (routage)" if svc == "orchestrator" and "micro" in short else "")
-        if "send_message" in name:
+        if "send_message" in name and "a2a.server" not in name:
             target = next((m.group(1) for d in self.descendants(span) if (m := _RUNTIME.search(_url(d)))), "?")
             return f"A2A → {target}"
         if name in ("GET", "POST") and "agent-card" in _url(span):
@@ -750,6 +809,24 @@ def _is_last(rows: list[tuple[int, str, dict]], i: int) -> bool:
     return True
 
 
+def _annotate(rows: list[tuple[int, str, dict]], decisions: list[tuple[float, str, str]]) -> list[tuple[int, str, dict]]:
+    """Chats d'agent : « (décision) » avant un outil, « (réponse) » pour le dernier ; outils : décision de Policy."""
+    out = list(rows)
+    chats = [i for i, (d, lab, _) in enumerate(out) if lab.startswith("chat ") and d >= 2]
+    for n, i in enumerate(chats):
+        d, lab, sp = out[i]
+        out[i] = (d, lab + (" (réponse)" if n == len(chats) - 1 else " (décision)"), sp)
+    for i, (d, lab, sp) in enumerate(out):
+        if lab.startswith("tool ") and "(gateway" in lab:
+            start = int(sp.get("startTimeUnixNano") or 0) / 1e9
+            end = start + int(sp.get("durationNano") or 0) / 1e9
+            tool = lab.split()[1]
+            hit = next((dec for ts, t, dec in decisions if t == tool and start - 1 <= ts <= end + 1), None)
+            if hit:
+                out[i] = (d, lab + f"  policy {hit.lower()}", sp)
+    return out
+
+
 def _render(rows: list[tuple[int, str, dict]]) -> list[str]:
     lines = []
     for i, (depth, lab, s) in enumerate(rows):
@@ -758,7 +835,7 @@ def _render(rows: list[tuple[int, str, dict]]) -> list[str]:
         entree, sortie = _span_tokens(s.get("attributes") or {})
         tok = f"entree {entree:,} · sortie {sortie:,}".replace(",", " ") if entree is not None else ""
         ms = f"{int(s.get('durationNano') or 0) / 1e6:,.0f} ms".replace(",", " ")
-        lines.append(f"{(prefix + lab)[:46]:<46} {tok:<26} {ms:>10}")
+        lines.append(f"{(prefix + lab)[:52]:<52} {tok:<26} {ms:>10}")
     return lines
 
 
@@ -825,11 +902,25 @@ def traces_last(a) -> None:
         total = int(root.get("durationNano") or 0) / 1e9 if root else 0
         head = f"Session {session} · " if session else ""
         say(f"{head}trace {tid[:8]}… · {total:.1f} s".replace(".", ","))
-        lines = _render(tree.rows())
-        for line in lines[:9]:
+        rows = [r for r in tree.rows() if int(r[2].get("durationNano") or 0) >= 10**6 or _span_tokens(r[2].get("attributes") or {})[0]]
+        if root:
+            start = int(int(root["startTimeUnixNano"]) / 1e6)
+            rows = _annotate(rows, _gateway_decisions(start, start + int(int(root.get("durationNano") or 0) / 1e6)))
+        lines = _render(rows)
+        limit = 13 if len(trace_ids) > 1 else 26
+        for line in lines[:limit]:
             say(line)
-        if len(lines) > 9:
-            say(f"… {len(lines) - 9} span(s) de plus")
+        if len(lines) > limit:
+            say(f"… {len(lines) - limit} étape(s) de plus")
+        entree = sortie = 0
+        cost = 0.0
+        for _, lab, sp in rows:
+            e, o = _span_tokens(sp.get("attributes") or {})
+            if lab.startswith("chat ") and e is not None:
+                entree, sortie = entree + e, sortie + (o or 0)
+                cost += _cost_eur(_model_of(sp), e, o or 0)
+        if entree:
+            say(f"tokens : entree {entree:,} · sortie {sortie:,} · coût estimé {cost:.4f} €".replace(",", " ").replace(".", ","))
 
 
 # --- 5.5 Évaluations ----------------------------------------------------------------------------------

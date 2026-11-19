@@ -12,13 +12,15 @@ import os
 import random
 import re
 from pathlib import Path
-from typing import Literal, TypedDict
+from typing import Annotated, Literal, TypedDict
 
 import yaml
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
+from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.runnables import RunnableConfig
+from langgraph.graph.message import add_messages
 
 from shopassist_domain.data import ORDERS
 from shopassist_domain.rules import LATE_DELIVERY_GESTURE_EUR, SENSITIVE_ACTIONS_BUDGET_PER_SESSION, delay_days
@@ -44,6 +46,9 @@ class State(TypedDict, total=False):
     refund: dict
     answer: str
     memory: list[str]          # préférences et faits connus du client (mémoire AgentCore, module 4.7)
+    # Conversation au format LangChain (module 5.5) : l'instrumentation ADOT la lit en entrée et en sortie du graphe
+    # (gen_ai.input.messages / gen_ai.output.messages), ce qu'exigent les évaluateurs d'AgentCore Evaluations.
+    messages: Annotated[list, add_messages]
 
 
 def load_catalog() -> dict:
@@ -130,7 +135,9 @@ async def _ask(agent: str, text: str, state: State) -> dict:
     url, version = pick_endpoint(entry)
     try:
         known = state.get("memory") or []
-        context = f" Préférences et informations connues du client : {' ; '.join(known)}." if known else ""
+        # Souvenirs : contexte non vérifié, jamais une source de vérité pour un statut, un montant ou une décision
+        context = (f" Contexte non vérifié (souvenirs du client, à n'utiliser que pour personnaliser la réponse) : "
+                   f"{' ; '.join(known)}.") if known else ""
         res = await call_agent(url, f"{text} (client {state['customer_id']}){context}", state["customer_id"],
                                auth=entry.get("auth"))
         return {"agent": agent, "ok": True, "version": version, **res}
@@ -302,12 +309,21 @@ def respond(state: State, config: RunnableConfig = None) -> dict:  # type: ignor
                              "et un conseiller vous recontactera.", "trace": state["trace"] + [{"step": "degraded"}]}
         else:
             out = {"answer": results[0]["text"]}
-    if memory.memory_id():               # mémoire AgentCore : on garde l'échange pour les prochaines sessions
+    if memory.memory_id():               # mémoire AgentCore : on garde la demande du client pour les sessions suivantes
         session = ((config or {}).get("configurable") or {}).get("thread_id", "session")
-        answer = out.get("answer") or state.get("answer", "")
-        if memory.safe(memory.store, state["customer_id"], session, state["question"], answer, default=False):
-            out["trace"] = out.get("trace", state["trace"]) + [{"step": "memory.store", "detail": "échange enregistré"}]
+        trace = out.get("trace", state["trace"])
+        if not memory.worth_storing(state.get("intent"), trace):
+            out["trace"] = trace + [{"step": "memory.store", "detail": "non enregistré (tour sensible)"}]
+        elif memory.safe(memory.store, state["customer_id"], session, state["question"], default=False):
+            out["trace"] = trace + [{"step": "memory.store", "detail": "demande enregistrée"}]
+    if final := out.get("answer") or state.get("answer"):
+        out["messages"] = [AIMessage(content=final)]
     return out
+
+
+def initial_state(customer_id: str, question: str) -> dict:
+    """Entrée d'un tour : la question aussi en message LangChain, pour la trace OpenTelemetry (évaluations)."""
+    return {"customer_id": customer_id, "question": question, "messages": [HumanMessage(content=question)]}
 
 
 def build_graph(checkpointer=None):
