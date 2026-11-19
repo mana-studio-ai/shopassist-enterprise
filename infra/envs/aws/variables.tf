@@ -43,3 +43,9 @@ variable "private_network" {
   default     = false
   description = "Runtimes dans un VPC privé avec endpoints d'interface (module 5.3) : environ 4 € par jour en plus"
 }
+
+variable "test_password" {
+  description = "Mot de passe des clients de test sarah, karim et ops : TEST_PASSWORD du .env, recopié dans terraform.tfvars"
+  type        = string
+  sensitive   = true
+}
