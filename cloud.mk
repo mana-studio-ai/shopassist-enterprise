@@ -14,7 +14,7 @@ AWS_ACCOUNT = $$(aws sts get-caller-identity --query Account --output text)
 ECR = $(AWS_ACCOUNT).dkr.ecr.$(AWS_REGION).amazonaws.com
 CUSTOMER ?= C001
 
-.PHONY: check-tools bootstrap-state infra-check backends-refresh
+.PHONY: check-tools bootstrap-state infra-check backends-refresh aws-runtime-arn aws-runtime-url aws-link-runtimes aws-ask
 
 check-tools:          ## Vérifie les outils du poste (module 0)
 	@scripts/check-tools.sh
@@ -45,11 +45,29 @@ aws-push-images:      ## Pousse les images des composants dans ECR (noms shopass
 	  aws ecr describe-repositories --repository-names $$repo >/dev/null 2>&1 || aws ecr create-repository --repository-name $$repo --image-scanning-configuration scanOnPush=true >/dev/null; \
 	  docker buildx build --platform linux/arm64 -f $$dir/Dockerfile -t $(ECR)/$$repo:$(TAG) --push . ; done
 
-aws-push-api:         ## Construit et pousse l'image de l'API dans ECR, affiche son URI
-	aws ecr describe-repositories --repository-names shopassist-api >/dev/null 2>&1 || aws ecr create-repository --repository-name shopassist-api >/dev/null
-	aws ecr get-login-password --region $(AWS_REGION) | docker login --username AWS --password-stdin $(ECR)
-	docker buildx build --platform linux/arm64 -f api/Dockerfile -t $(ECR)/shopassist-api:$(TAG) --push .
-	@echo "Image : $(ECR)/shopassist-api:$(TAG)"
+# 4.9 : image x86_64 (Fargate X86_64), construite sans émulation ; sortie sans numéro de compte.
+API_PLATFORM ?= linux/amd64
+aws-push-api:         ## 4.9 Construit et pousse l'image de l'API dans ECR (shopassist-api:$(TAG))
+	@aws ecr describe-repositories --repository-names shopassist-api >/dev/null 2>&1 || \
+	  { aws ecr create-repository --repository-name shopassist-api --image-scanning-configuration scanOnPush=true >/dev/null && echo "Dépôt ECR shopassist-api créé"; }
+	@aws ecr get-login-password --region $(AWS_REGION) | docker login --username AWS --password-stdin $(ECR) >/dev/null 2>&1 && echo "Connexion au registre ECR : OK"
+	@echo "Construction de l'image ($(API_PLATFORM))…"
+	@docker buildx build --quiet --platform $(API_PLATFORM) -f api/Dockerfile -t $(ECR)/shopassist-api:$(TAG) --push . >/dev/null
+	@echo "Image shopassist-api:$(TAG) poussée dans ECR"
+
+aws-api-create:       ## 4.9 Service ECS Express shopassist-api (port 8080, CLOUD=aws, orchestrateur désigné par son nom)
+	$(MANUAL) api-create $(TAG)
+
+aws-api-url:          ## 4.9 URL publique de l'API
+	$(MANUAL) api-url
+
+aws-api-tasks:        ## 4.9 Tâches de l'API en service et leur image (après une mise à jour : attendre une seule tâche)
+	@for t in $$(aws ecs list-tasks --cluster default --service-name shopassist-api --desired-status RUNNING --query taskArns --output text); do \
+	  aws ecs describe-tasks --cluster default --tasks $$t --query "tasks[0].[lastStatus,containers[0].image]" --output text \
+	    | sed 's|[^ \t]*/||'; done
+
+aws-api-health:       ## 4.9 GET /health sur l'API déployée
+	@curl -s "$$($(PY) scripts/aws/manual.py api-url)/health"; echo
 
 aws-cognito-info:     ## URL de découverte et client de l'annuaire Cognito des clients
 	@pool=$${COGNITO_USER_POOL_ID:-$$($(TF)/aws output -raw cognito_user_pool_id)}; \
@@ -61,34 +79,100 @@ aws-token:            ## Jeton d'un client de test : make -s aws-token USER=sara
 	  --auth-parameters USERNAME=$(USER),PASSWORD=$${TEST_PASSWORD} --query AuthenticationResult.AccessToken --output text
 
 aws-invoke-raw:       ## Appel HTTPS direct de l'orchestrateur AgentCore : make aws-invoke-raw [TOKEN=...]
-	@arn=$$($(TF)/aws output -json runtime_arns | jq -r .orchestrator); enc=$$(jq -rn --arg a "$$arn" '$$a|@uri'); \
+	@arn=$$($(MAKE) -s aws-runtime-arn) || exit 1; enc=$$(jq -rn --arg a "$$arn" '$$a|@uri'); \
 	curl -s -w '\nHTTP %{http_code}\n' -X POST "https://bedrock-agentcore.$(AWS_REGION).amazonaws.com/runtimes/$$enc/invocations?qualifier=DEFAULT" \
 	  -H "Content-Type: application/json" $${TOKEN:+-H "Authorization: Bearer $$TOKEN"} \
 	  -H "X-Amzn-Bedrock-AgentCore-Runtime-Session-Id: demo-$$(date +%s)-0000000000000000000000" \
 	  -d '{"customer_id":"C001","question":"Où en est ma commande CMD-100001 ?"}'
 
-aws-set-memory:       ## Enregistre l'ID de la mémoire AgentCore créée dans la console : make aws-set-memory ID=...
-	@grep -q '^AGENTCORE_MEMORY_ID=' .env && sed -i 's|^AGENTCORE_MEMORY_ID=.*|AGENTCORE_MEMORY_ID=$(ID)|' .env || echo 'AGENTCORE_MEMORY_ID=$(ID)' >> .env
-	agentcore deploy --env AGENTCORE_MEMORY_ID=$(ID)
+# ID : celui de make aws-memory-create / aws-code-interpreter-create (.aws-manual.env), ou ID=... (ressource console)
+state_id = $(or $(ID),$(shell sed -n 's/^$(1)=//p' .aws-manual.env 2>/dev/null))
+aws-set-memory:       ## 4.7 Branche la mémoire sur l'orchestrateur puis redéploie : make aws-set-memory [ID=...]
+	@id="$(call state_id,MEMORY_ID)"; [ -n "$$id" ] || { echo "ID absent : make aws-memory-create ou ID=..."; exit 1; }; \
+	{ grep -q '^AGENTCORE_MEMORY_ID=' .env && sed -i "s|^AGENTCORE_MEMORY_ID=.*|AGENTCORE_MEMORY_ID=$$id|" .env || echo "AGENTCORE_MEMORY_ID=$$id" >> .env; }; \
+	python3 scripts/cloud/agentcore_env.py set AGENTCORE_MEMORY_ID $$id --runtime orchestrator
+	agentcore deploy --region $(AWS_REGION)
 
-aws-set-code-interpreter: ## Enregistre l'ID du Code Interpreter : make aws-set-code-interpreter ID=...
-	@grep -q '^CODE_INTERPRETER_ID=' .env && sed -i 's|^CODE_INTERPRETER_ID=.*|CODE_INTERPRETER_ID=$(ID)|' .env || echo 'CODE_INTERPRETER_ID=$(ID)' >> .env
-	agentcore deploy --env CODE_INTERPRETER_ID=$(ID)
+aws-set-code-interpreter: ## 4.8 Branche le Code Interpreter sur l'agent Analyste puis redéploie : make aws-set-code-interpreter [ID=...]
+	@id="$(call state_id,CODE_INTERPRETER_ID)"; [ -n "$$id" ] || { echo "ID absent : make aws-code-interpreter-create ou ID=..."; exit 1; }; \
+	{ grep -q '^CODE_INTERPRETER_ID=' .env && sed -i "s|^CODE_INTERPRETER_ID=.*|CODE_INTERPRETER_ID=$$id|" .env || echo "CODE_INTERPRETER_ID=$$id" >> .env; }; \
+	python3 scripts/cloud/agentcore_env.py set CODE_INTERPRETER_ID $$id --runtime analyst
+	agentcore deploy --region $(AWS_REGION)
 
-aws-tunnel:           ## API locale branchée sur l'orchestrateur AgentCore (Console sur http://localhost:3000)
-	cd api && ORCHESTRATOR_URL=$$(cd .. && $(MAKE) -s aws-runtime-url) ORCHESTRATOR_TOKEN=$$(cd .. && $(MAKE) -s aws-token USER=sarah) CLOUD=aws \
-	  .venv/bin/uvicorn shopassist_api.main:app --port 8080
+aws-memory-create:    ## 4.7 Mémoire shopassist_memory (30 jours ; Summarization, User preferences, Semantic)
+	$(MANUAL) memory-create
+
+aws-memory-records:   ## 4.7 Souvenirs extraits pour un client : make aws-memory-records [CUSTOMER=C001]
+	$(MANUAL) memory-records $(CUSTOMER)
+
+aws-code-interpreter-create: ## 4.8 Code Interpreter shopassist_analyst, mode réseau SANDBOX
+	$(MANUAL) code-interpreter-create
+
+# Ports distincts de la pile Docker (8080, 3000), qui peut rester lancée.
+TUNNEL_PORT ?= 8090
+aws-tunnel:           ## API locale (port 8090) branchée sur l'orchestrateur AgentCore, appels signés avec la session SSO
+	cd api && ORCHESTRATOR_URL=agentcore://orchestrator CLOUD=aws AWS_REGION=$(AWS_REGION) CORS_ORIGINS=http://localhost:3001 \
+	  .venv/bin/uvicorn shopassist_api.main:app --port $(TUNNEL_PORT)
+
+aws-tunnel-console:   ## Console sur http://localhost:3001, backend « aws » = le tunnel (après make aws-tunnel)
+	cd console && VITE_BACKEND=aws VITE_API_URL=http://localhost:$(TUNNEL_PORT) npm run dev -- --port 3001 --strictPort
+
+# ARN d'un runtime : sortie Terraform (module 5), sinon runtime déployé par le CLI AgentCore (module 4), que le
+# CLI nomme shopassist_<cible>_<runtime> : make -s aws-runtime-arn RUNTIME=orders [AGENTCORE_TARGET=default]
+RUNTIME ?= orchestrator
+AGENTCORE_TARGET ?= default
+aws-runtime-arn:
+	@arn=$$($(TF)/aws output -json runtime_arns 2>/dev/null | jq -r '.$(RUNTIME) // empty' 2>/dev/null); \
+	[ -n "$$arn" ] || arn=$$(aws bedrock-agentcore-control list-agent-runtimes --region $(AWS_REGION) \
+	  --query "agentRuntimes[?agentRuntimeName=='shopassist_$(AGENTCORE_TARGET)_$(RUNTIME)'].agentRuntimeArn | [0]" --output text); \
+	if [ -z "$$arn" ] || [ "$$arn" = None ]; then echo "Runtime shopassist_$(AGENTCORE_TARGET)_$(RUNTIME) introuvable : est-il déployé ?" >&2; exit 1; fi; \
+	echo "$$arn"
+
+AGENT ?= orchestrator
+SESSION ?=
+ROLE ?= customer
+aws-ask:              ## Question à un runtime AgentCore, sortie filmable : make aws-ask [AGENT=orders] Q="…" [CUSTOMER=C001] [SESSION=s1] [ROLE=operator]
+	@$(PY) scripts/cloud/agentcore_ask.py --agent $(AGENT) --customer $(CUSTOMER) --region $(AWS_REGION) \
+	  --session "$(SESSION)" --role $(ROLE) "$(Q)"
+
+aws-link-runtimes:    ## Vérifie les liaisons entre runtimes AgentCore déployés (orchestrateur → agents → MCP), sans redéployer
+	$(PY) scripts/cloud/agentcore_links.py --region $(AWS_REGION) --target $(AGENTCORE_TARGET)
 
 aws-runtime-url:
-	@arn=$$($(TF)/aws output -json runtime_arns | jq -r .orchestrator); \
+	@arn=$$($(MAKE) -s aws-runtime-arn) || exit 1; \
 	echo "https://bedrock-agentcore.$(AWS_REGION).amazonaws.com/runtimes/$$(jq -rn --arg a "$$arn" '$$a|@uri')"
 
-gateway-tools:        ## Liste des outils exposés par AgentCore Gateway : make gateway-tools GATEWAY_URL=...
-	$(OPS) gateway-tools --url $(GATEWAY_URL)
+# --- Version manuelle hybride du module 4 (vidéos 4.6 à 4.10) : une commande par étape filmée ------------
+# Identifiants des ressources créées : .aws-manual.env (non versionné), relu par les étapes suivantes et par
+# make aws-destroy-manual. Sorties courtes, sans ARN, numéro de compte, jeton ni secret.
+MANUAL = @$(PY) scripts/aws/manual.py
 
-aws-pause:            ## Pause : supprime ECS Express et CloudFront (les runtimes ne coûtent rien au repos)
-	-aws ecs delete-express-gateway-service --service-arn $$(aws ecs list-services --cluster default --query "serviceArns[?contains(@,'shopassist-api')]|[0]" --output text)
-	@echo "Distribution CloudFront : la désactiver dans la console (module 4.10) ou via make aws-destroy-manual."
+aws-gateway-create:   ## 4.6 Passerelle shopassist-gateway (recherche sémantique, entrée Cognito)
+	$(MANUAL) gateway-create
+
+aws-gateway-target-mcp: ## 4.6 Cible orders-tools : runtime mcp_orders, sortie par le rôle IAM de la passerelle
+	$(MANUAL) gateway-target-mcp
+
+aws-carrier-mock:     ## 4.6 API transporteur de démonstration (Lambda + URL de fonction, clé d'API du .env)
+	$(MANUAL) carrier-mock
+
+aws-gateway-target-carrier: ## 4.6 Cible OpenAPI carrier-api et fournisseur d'identifiants carrier-api-key
+	$(MANUAL) gateway-target-carrier
+
+gateway-tools:        ## 4.6 Jeton Cognito puis tools/list sur la passerelle (outils préfixés par leur cible)
+	$(MANUAL) gateway-tools
+
+aws-gateway-use:      ## 4.6 Branche l'agent Commandes sur la passerelle (à redéployer ensuite : agentcore deploy)
+	@python3 scripts/cloud/agentcore_env.py set TOOLS_GATEWAY_URL agentcore-gateway://shopassist-gateway --runtime orders
+
+aws-front-create:     ## 4.10 Console sur S3 privé + CloudFront (OAC), après make console-build BACKEND=aws API_URL=...
+	$(MANUAL) front-create
+
+aws-front-url:        ## 4.10 URL CloudFront de la Console
+	$(MANUAL) front-url
+
+aws-pause:            ## 4.10 Pause : supprime ECS Express et CloudFront (à relancer une fois la désactivation finie)
+	$(MANUAL) pause
 
 aws-destroy-manual:   ## Détruit la version manuelle AWS (pile du CLI AgentCore + ressources console listées)
 	scripts/cloud/aws-destroy-manual.sh

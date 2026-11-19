@@ -8,13 +8,15 @@ import os
 
 from google.adk.a2a.utils.agent_to_a2a import to_a2a
 
+from shopassist_domain.agentcore import A2AVersionMiddleware, PingMiddleware
+
 from .agent import root_agent
 
 
 def app(port: int | None = None):
     port = port or int(os.getenv("PORT", "9002"))
     host = os.getenv("PUBLIC_HOST", "127.0.0.1")
-    return to_a2a(root_agent, host=host, port=port)
+    return PingMiddleware(A2AVersionMiddleware(to_a2a(root_agent, host=host, port=port)))
 
 
 if __name__ == "__main__":

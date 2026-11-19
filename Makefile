@@ -8,24 +8,28 @@ install:              ## Crée un environnement Python par composant (cf. docs/a
 test: test-mcp test-orders test-refund test-knowledge test-analyst test-orchestrator test-api  ## Lance tous les tests
 # Les tests n'appellent jamais un cloud, même si le shell ou .env définit LLM_PROVIDER=bedrock (pile Docker).
 test test-mcp test-orders test-refund test-knowledge test-analyst test-orchestrator test-api: export LLM_PROVIDER := fake
+# Ni les ressources AWS branchées par .env (mémoire, Code Interpreter, garde-fou, passerelle, orchestrateur distant).
+CLOUD_VARS = AGENTCORE_MEMORY_ID CODE_INTERPRETER_ID GUARDRAIL_ID GUARDRAIL_VERSION KNOWLEDGE_BACKEND TOOLS_GATEWAY_URL \
+             TOOLS_GATEWAY_TARGET GATEWAY_CLIENT_SECRET_NAME ORCHESTRATOR_URL ORCHESTRATOR_TOKEN KEY_VAULT_URL
+PYTEST = env $(foreach v,$(CLOUD_VARS),-u $(v)) .venv/bin/python -m pytest -q
 test-mcp:             ## Serveur MCP Commandes
-	cd mcp-servers/orders && .venv/bin/python -m pytest -q
+	cd mcp-servers/orders && $(PYTEST)
 test-orders:          ## Agent Commandes (Strands, A2A 0.3)
-	cd agents/orders-strands && .venv/bin/python -m pytest -q
+	cd agents/orders-strands && $(PYTEST)
 test-orchestrator:    ## Orchestrateur, de bout en bout (A2A 1.x → 0.3 → MCP)
-	cd core/orchestrator && .venv/bin/python -m pytest -q
+	cd core/orchestrator && $(PYTEST)
 up:                   ## Lance tout le système en local
 	docker compose up -d --build
 down:                 ## Arrête le système local et supprime les volumes
 	docker compose down -v
 test-refund:          ## Agent Remboursement (Agent Framework, A2A 1.0)
-	cd agents/refund-maf && .venv/bin/python -m pytest -q
+	cd agents/refund-maf && $(PYTEST)
 test-knowledge:       ## Agent Connaissance (Google ADK, A2A 1.0)
-	cd agents/knowledge-adk && .venv/bin/python -m pytest -q
+	cd agents/knowledge-adk && $(PYTEST)
 test-analyst:         ## Agent Analyste (LangGraph + bac à sable, A2A 1.0)
-	cd agents/analyst && .venv/bin/python -m pytest -q
+	cd agents/analyst && $(PYTEST)
 test-api:             ## API (chat, approbations, sécurité), sur la pile locale
-	cd api && .venv/bin/python -m pytest -q
+	cd api && $(PYTEST)
 BACKEND ?= local
 REPEAT ?= 1
 PY = api/.venv/bin/python

@@ -17,9 +17,11 @@ from agent_framework import Agent, BaseChatClient, ChatResponse, Content, Functi
 from mcp.client.client import Client
 from mcp.client.streamable_http import streamable_http_client
 
-from shopassist_domain import REFUND_AUTO_APPROVAL_LIMIT_EUR, refund_decision
+from shopassist_domain import REFUND_AUTO_APPROVAL_LIMIT_EUR, agentcore, refund_decision
 
+# En local : http://localhost:8100/mcp. Sur AgentCore : agentcore://mcp_orders (résolu au premier appel, signé SigV4).
 MCP_URL = os.getenv("TOOLS_GATEWAY_URL", "http://localhost:8100/mcp")
+SigV4 = agentcore.sigv4_auth(httpx2.Auth)
 caller_customer_id: contextvars.ContextVar[str | None] = contextvars.ContextVar("caller", default=None)
 # Appels d'outils de la requête A2A en cours, renvoyés à l'orchestrateur pour la trace (panneau Traces).
 tool_calls: contextvars.ContextVar[list[dict] | None] = contextvars.ContextVar("tool_calls", default=None)
@@ -28,10 +30,18 @@ PROMPT_FILE = Path(__file__).parents[1] / "prompts" / "refund.md"   # versionné
 INSTRUCTIONS = PROMPT_FILE.read_text().strip().format(limit=f"{REFUND_AUTO_APPROVAL_LIMIT_EUR:.0f}")
 
 
+def mcp_client() -> tuple[str, httpx2.AsyncClient]:
+    """URL du serveur MCP et client HTTP : identité du client propagée, et sur AgentCore signature et session."""
+    headers = agentcore.identity_headers(caller_customer_id.get())
+    if agentcore.is_agentcore_url(MCP_URL):
+        headers[agentcore.SESSION_HEADER] = agentcore.session_id()
+        return agentcore.resolve(MCP_URL, mcp=True), httpx2.AsyncClient(headers=headers, timeout=30, auth=SigV4())
+    return MCP_URL, httpx2.AsyncClient(headers=headers, timeout=15)
+
+
 async def _order_status(customer_id: str, order_id: str) -> dict:
-    headers = {"x-customer-id": cid} if (cid := caller_customer_id.get()) else {}
-    http = httpx2.AsyncClient(headers=headers, timeout=15)
-    async with Client(streamable_http_client(MCP_URL, http_client=http)) as c:
+    url, http = mcp_client()
+    async with Client(streamable_http_client(url, http_client=http)) as c:
         res = await c.call_tool("get_order_status", {"customer_id": customer_id, "order_id": order_id})
     return json.loads(res.content[0].text)
 
@@ -104,6 +114,8 @@ def get_client():
 
 
 def build_agent() -> Agent:
+    # Garde-fou du module 4.6 sur chaque appel Converse (Bedrock uniquement), si GUARDRAIL_ID est défini.
+    guard = agentcore.guardrail_config() if os.getenv("LLM_PROVIDER", "fake") == "bedrock" else None
     return Agent(get_client(), INSTRUCTIONS, name="refund",
                  description="Instruit les demandes de remboursement et applique les règles métier.",
-                 tools=[evaluate_refund])
+                 tools=[evaluate_refund], default_options={"guardrailConfig": guard} if guard else None)

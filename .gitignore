@@ -12,3 +12,14 @@ backend-*.hcl
 !backend-*.hcl.example
 config/agents.dev.yaml
 config/agents.naive.yaml
+# Projet AgentCore (CLI 1.0.3) : état du déploiement (ARN du compte), cache et variables de développement
+agentcore/.env.local
+agentcore/.cli/
+agentcore/.cache/
+agentcore/aws-targets.json
+agentcore/cdk/cdk.out/
+# Variables Terraform locales (secrets, identifiants de projet) : seuls les .example sont versionnés
+**/terraform.tfvars
+**/*.auto.tfvars
+# Ressources de la version manuelle AWS (module 4) : identifiants locaux, jamais versionnés
+.aws-manual.env

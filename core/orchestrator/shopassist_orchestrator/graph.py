@@ -18,16 +18,20 @@ import yaml
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
+from langchain_core.runnables import RunnableConfig
 
 from shopassist_domain.data import ORDERS
 from shopassist_domain.rules import LATE_DELIVERY_GESTURE_EUR, SENSITIVE_ACTIONS_BUDGET_PER_SESSION, delay_days
 
-from .a2a_client import AgentUnavailable, call_agent
+from .a2a_client import AgentUnavailable, call_agent, safe_error
+from . import memory
 from .pricing import cost_eur
+from shopassist_domain.agentcore import guardrail_config
 
 log = logging.getLogger(__name__)
 
-Intent = Literal["orders", "knowledge", "refund", "analyst"]
+Intent = Literal["orders", "knowledge", "refund", "analyst", "blocked"]
+GUARDRAIL_MESSAGE = "Je ne peux pas traiter cette demande. Un conseiller peut vous aider si besoin."
 _ORDER = re.compile(r"CMD-\d{6}", re.I)
 
 
@@ -39,6 +43,7 @@ class State(TypedDict, total=False):
     trace: list[dict]
     refund: dict
     answer: str
+    memory: list[str]          # préférences et faits connus du client (mémoire AgentCore, module 4.7)
 
 
 def load_catalog() -> dict:
@@ -74,9 +79,12 @@ def route_with_bedrock(question: str) -> tuple[Intent | None, str, dict]:
     model = os.getenv("BEDROCK_MODEL_SMALL", "eu.amazon.nova-micro-v1:0")
     client = boto3.Session(profile_name=os.getenv("AWS_PROFILE") or None).client(
         "bedrock-runtime", region_name=os.getenv("AWS_REGION", "eu-central-1"))
+    guard = guardrail_config()          # garde-fou du module 4.6, si GUARDRAIL_ID est défini
     r = client.converse(modelId=model, system=[{"text": ROUTER_PROMPT}],
                         messages=[{"role": "user", "content": [{"text": question}]}],
-                        inferenceConfig={"maxTokens": 5, "temperature": 0})
+                        inferenceConfig={"maxTokens": 5, "temperature": 0}, **({"guardrailConfig": guard} if guard else {}))
+    if r.get("stopReason") == "guardrail_intervened":   # demande bloquée par le garde-fou : aucun agent n'est appelé
+        return "blocked", model, {"inputTokens": r["usage"]["inputTokens"], "outputTokens": r["usage"]["outputTokens"]}
     word = re.search(r"orders|knowledge|refund|analyst", r["output"]["message"]["content"][0]["text"].lower())
     usage = {"inputTokens": r["usage"]["inputTokens"], "outputTokens": r["usage"]["outputTokens"]}
     return (word.group() if word else None), model, usage   # type: ignore[return-value]
@@ -91,11 +99,21 @@ async def route(state: State) -> dict:
             step.update(model=model, tokens=usage, cost_eur=cost_eur(model, usage))
         except Exception as exc:  # modèle indisponible : on garde le service avec les règles
             log.warning("Routage par le modèle impossible, repli sur les règles : %s", exc)
+            step["fallback_reason"] = safe_error(str(exc))
     if intent is None:
         intent = route_by_rules(state["question"])
         step["method"] = "règles"
     step["intent"] = intent
-    return {"intent": intent, "trace": [step]}
+    if intent == "blocked":
+        return {"intent": intent, "answer": GUARDRAIL_MESSAGE,
+                "trace": [step, {"step": "guardrail", "action": "blocked", "guardrail": os.getenv("GUARDRAIL_ID")}]}
+    trace, known = [step], []
+    if memory.memory_id():
+        known = memory.safe(memory.retrieve, state["customer_id"], state["question"], default=[]) or []
+        trace.append({"step": "memory.retrieve", "records": len(known),
+                      "detail": (known[0][:60] + ("…" if len(known[0]) > 60 else "")) if known else "aucun souvenir"})
+    # Nouveau tour : la réponse et les résultats du tour précédent (même conversation, checkpointer) sont effacés.
+    return {"intent": intent, "trace": trace, "answer": "", "results": [], "memory": known}
 
 
 def pick_endpoint(entry: dict, draw: float | None = None) -> tuple[str, str]:
@@ -108,17 +126,24 @@ def pick_endpoint(entry: dict, draw: float | None = None) -> tuple[str, str]:
 
 
 async def _ask(agent: str, text: str, state: State) -> dict:
-    url, version = pick_endpoint(load_catalog()[agent])
+    entry = load_catalog()[agent]
+    url, version = pick_endpoint(entry)
     try:
-        res = await call_agent(url, f"{text} (client {state['customer_id']})", state["customer_id"])
+        known = state.get("memory") or []
+        context = f" Préférences et informations connues du client : {' ; '.join(known)}." if known else ""
+        res = await call_agent(url, f"{text} (client {state['customer_id']}){context}", state["customer_id"],
+                               auth=entry.get("auth"))
         return {"agent": agent, "ok": True, "version": version, **res}
     except AgentUnavailable as exc:
-        return {"agent": agent, "ok": False, "version": version, "text": "", "error": str(exc)}
+        log.warning("Appel A2A vers %s en échec : %s", agent, safe_error(str(exc), 1000))
+        return {"agent": agent, "ok": False, "version": version, "text": "", "error": safe_error(str(exc))}
 
 
 def agent_step(agent: str, r: dict) -> dict:
     """Appel A2A d'un agent : succès, latence, modèle, tokens et coût de son tour."""
     step = {"step": "a2a", "agent": agent, "ok": r["ok"]}
+    if not r["ok"] and r.get("error"):
+        step["error"] = r["error"]          # déjà nettoyé (safe_error) : diagnostic depuis la trace
     if r.get("latency_ms") is not None:
         step["latency_ms"] = r["latency_ms"]
     if r.get("usage"):
@@ -143,7 +168,9 @@ def tool_steps(agent: str, r: dict, parent: dict | None = None) -> list[dict]:
 async def _delegate(agent: str, state: State) -> dict:
     r = await _ask(agent, state["question"], state)
     step = agent_step(agent, r)
-    return {"results": [r], "trace": state["trace"] + [step] + tool_steps(agent, r, step)}
+    # Étapes internes déclarées par l'agent (ex. code_interpreter.execute de l'Analyste), sans pièce jointe.
+    inner = [{**x, "agent": agent} for x in r.get("steps") or []]
+    return {"results": [r], "trace": state["trace"] + [step] + tool_steps(agent, r, step) + inner}
 
 
 async def orders(state: State) -> dict:
@@ -225,25 +252,56 @@ async def refund(state: State) -> dict:
     if decision["decision"] == "needs_approval":
         human = interrupt({"type": "refund_approval", "order_id": order_id, "amount": amount,
                            "customer_id": state["customer_id"], "reason": state["question"], "trace": trace})
-        approved = bool(human.get("approved"))
-        trace.append({"step": "human_approval", "approved": approved, "comment": human.get("comment", "")})
-        if not approved:
-            return {"refund": {"order_id": order_id, "amount": amount, "status": "refused"},
-                    "answer": f"Votre demande de remboursement pour {order_id} a été examinée et refusée. "
-                              f"Motif : {human.get('comment') or 'non précisé'}.", "trace": trace}
+        return refund_after_approval(order_id, amount, trace, human)
+    return refund_result(order_id, amount, trace)
+
+
+def refund_result(order_id: str, amount: float, trace: list[dict]) -> dict:
     return {"refund": {"order_id": order_id, "amount": amount, "status": "approved"},
             "answer": f"Votre remboursement de {amount:.2f} € pour la commande {order_id} est validé. "
                       "Il sera effectué sous 14 jours sur votre moyen de paiement d'origine.", "trace": trace}
 
 
-def respond(state: State) -> dict:
+def refund_after_approval(order_id: str, amount: float, trace: list[dict], human: dict) -> dict:
+    """Suite du remboursement après la décision de l'opérateur (reprise du graphe, ou reprise sans état)."""
+    approved = bool(human.get("approved"))
+    trace = trace + [{"step": "human_approval", "approved": approved, "comment": human.get("comment", "")}]
+    if not approved:
+        return {"refund": {"order_id": order_id, "amount": amount, "status": "refused"},
+                "answer": f"Votre demande de remboursement pour {order_id} a été examinée et refusée. "
+                          f"Motif : {human.get('comment') or 'non précisé'}.", "trace": trace}
+    return refund_result(order_id, amount, trace)
+
+
+def resume_without_checkpoint(pending: dict, human: dict) -> dict:
+    """Reprise d'une demande d'approbation quand l'état du graphe n'est plus là.
+
+    Sur AgentCore Runtime, le point de sauvegarde LangGraph vit en mémoire dans la microVM de la session : il disparaît
+    si la session a expiré (15 min d'inactivité par défaut) ou si la reprise arrive dans une autre microVM. L'API
+    renvoie alors la demande en attente (commande, montant, client, trace) et l'orchestrateur termine le tour à partir
+    d'elle : la décision ne dépend que de ces données et de celle de l'opérateur.
+    """
+    out = refund_after_approval(pending["order_id"], float(pending["amount"]), list(pending.get("trace") or []), human)
+    out["trace"].append({"step": "resume", "detail": "reprise sans état (demande renvoyée par l'API)"})
+    return {"intent": "refund", **out}
+
+
+def respond(state: State, config: RunnableConfig = None) -> dict:  # type: ignore[assignment]
     if state.get("answer"):
-        return {}
-    results = state.get("results", [])
-    if not results or not results[0]["ok"]:
-        return {"answer": "Ce service est momentanément indisponible. Votre demande est enregistrée "
-                          "et un conseiller vous recontactera.", "trace": state["trace"] + [{"step": "degraded"}]}
-    return {"answer": results[0]["text"]}
+        out: dict = {}
+    else:
+        results = state.get("results", [])
+        if not results or not results[0]["ok"]:
+            out = {"answer": "Ce service est momentanément indisponible. Votre demande est enregistrée "
+                             "et un conseiller vous recontactera.", "trace": state["trace"] + [{"step": "degraded"}]}
+        else:
+            out = {"answer": results[0]["text"]}
+    if memory.memory_id():               # mémoire AgentCore : on garde l'échange pour les prochaines sessions
+        session = ((config or {}).get("configurable") or {}).get("thread_id", "session")
+        answer = out.get("answer") or state.get("answer", "")
+        if memory.safe(memory.store, state["customer_id"], session, state["question"], answer, default=False):
+            out["trace"] = out.get("trace", state["trace"]) + [{"step": "memory.store", "detail": "échange enregistré"}]
+    return out
 
 
 def build_graph(checkpointer=None):
@@ -253,7 +311,8 @@ def build_graph(checkpointer=None):
         g.add_node(name, fn)
     g.add_edge(START, "route")
     g.add_conditional_edges("route", lambda s: s["intent"],
-                            {"orders": "orders", "knowledge": "knowledge", "refund": "refund", "analyst": "analyst"})
+                            {"orders": "orders", "knowledge": "knowledge", "refund": "refund", "analyst": "analyst",
+                             "blocked": "respond"})
     for n in ("orders", "knowledge", "refund", "analyst"):
         g.add_edge(n, "respond")
     g.add_edge("respond", END)

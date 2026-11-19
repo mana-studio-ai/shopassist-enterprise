@@ -11,6 +11,8 @@ from a2a.types import AgentCapabilities, TaskState, AgentCard, AgentInterface, A
 from agent_framework_a2a import A2AExecutor
 from starlette.applications import Starlette
 
+from shopassist_domain.agentcore import A2AVersionMiddleware, PingMiddleware, customer_from_headers
+
 from .agent import build_agent, caller_customer_id, model_id, tool_calls
 
 VERSION = "1.0.3"
@@ -51,7 +53,7 @@ class TracingA2AExecutor(A2AExecutor):
 
 
 class IdentityMiddleware:
-    """Copie l'en-tête x-customer-id de l'appel A2A dans le contexte, pour les outils."""
+    """Copie le client authentifié de l'appel A2A (x-customer-id, ou l'en-tête préfixé d'AgentCore) dans le contexte."""
 
     def __init__(self, app):
         self.app = app
@@ -59,8 +61,7 @@ class IdentityMiddleware:
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
-        value = dict(scope.get("headers") or []).get(b"x-customer-id")
-        token = caller_customer_id.set(value.decode() if value else None)
+        token = caller_customer_id.set(customer_from_headers(dict(scope.get("headers") or [])))
         calls = tool_calls.set([])
         try:
             return await self.app(scope, receive, send)
@@ -75,7 +76,7 @@ def app(port: int | None = None):
     handler = DefaultRequestHandler(agent_executor=TracingA2AExecutor(build_agent()),
                                     task_store=InMemoryTaskStore(), agent_card=card)
     routes = create_agent_card_routes(card) + create_jsonrpc_routes(handler, rpc_url="/")
-    return IdentityMiddleware(Starlette(routes=routes))
+    return PingMiddleware(A2AVersionMiddleware(IdentityMiddleware(Starlette(routes=routes))))
 
 
 if __name__ == "__main__":

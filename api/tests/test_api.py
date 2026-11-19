@@ -127,3 +127,50 @@ def test_ports_configurables(monkeypatch):
     assert devstack.dev_ports() == {"mcp": 8100, "orders": 9001, "knowledge": 9002, "refund": 9003, "analyst": 9004}
     monkeypatch.setenv("DEV_PORT_BASE", "9010")
     assert devstack.dev_ports() == {"mcp": 9110, "orders": 9011, "knowledge": 9012, "refund": 9013, "analyst": 9014}
+
+
+def _remote(monkeypatch):
+    """API branchée sur l'orchestrateur par son contrat HTTP, comme sur AgentCore (orchestrateur distant)."""
+    import httpx as hx
+    from shopassist_api import main
+    from shopassist_orchestrator import server
+    monkeypatch.setattr(main, "GRAPH", main.RemoteOrchestrator("http://orch", None, hx.ASGITransport(app=server.app)))
+    return server
+
+
+def test_approbation_orchestrateur_distant_sans_etat(client, monkeypatch):
+    """Vidéo 4.10 : la reprise arrive dans une microVM neuve (état LangGraph perdu) et aboutit quand même."""
+    from shopassist_orchestrator.graph import build_graph
+    server = _remote(monkeypatch)
+    r = client.post("/chat/sync", json={"customer_id": "C001", "message": "Remboursez CMD-100002, colis en retard"}).json()
+    assert r["pending_approval"]
+    monkeypatch.setattr(server, "GRAPH", build_graph())            # nouvelle microVM : point de sauvegarde vide
+    done = client.post(f"/approvals/{r['thread_id']}", json={"approved": True, "comment": "recette"})
+    assert done.status_code == 200, done.text
+    body = done.json()
+    assert "249.00 €" in body["answer"] and not body["pending_approval"]
+    steps = [s["step"] for s in body["trace"]]
+    assert steps[-2:] == ["human_approval", "resume"] and "a2a" in steps   # trace du tour initial conservée
+    assert r["thread_id"] not in {p["thread_id"] for p in client.get("/approvals").json()}
+
+
+def test_approbation_orchestrateur_distant_meme_session(client, monkeypatch):
+    """Cas nominal : même microVM, le graphe reprend sur son point de sauvegarde (pas de reprise sans état)."""
+    _remote(monkeypatch)
+    r = client.post("/chat/sync", json={"customer_id": "C001", "message": "Remboursez CMD-100002, colis en retard"}).json()
+    body = client.post(f"/approvals/{r['thread_id']}", json={"approved": False, "comment": "hors délai"}).json()
+    assert "refusée" in body["answer"] and "resume" not in [s["step"] for s in body["trace"]]
+
+
+def test_echec_de_reprise_garde_la_demande(client, monkeypatch):
+    """Orchestrateur en erreur : réponse JSON 502 (plus de corps vide), la demande reste à valider."""
+    from shopassist_api import main
+    server = _remote(monkeypatch)
+    r = client.post("/chat/sync", json={"customer_id": "C001", "message": "Remboursez CMD-100002, colis en retard"}).json()
+    from shopassist_orchestrator.graph import build_graph
+    monkeypatch.setattr(server, "GRAPH", build_graph())
+    monkeypatch.setitem(main.PENDING_TRACES, r["thread_id"], [])
+    monkeypatch.setattr(main, "RemoteOrchestrator", type("Autre", (), {}))   # la demande n'est plus renvoyée
+    bad = client.post(f"/approvals/{r['thread_id']}", json={"approved": True})
+    assert bad.status_code == 502 and "HTTP 409" in bad.json()["detail"]
+    assert r["thread_id"] in {p["thread_id"] for p in client.get("/approvals").json()}

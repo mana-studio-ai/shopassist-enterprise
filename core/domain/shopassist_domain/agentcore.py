@@ -1,0 +1,217 @@
+"""Appels entre runtimes AgentCore (module 4) : adresses, signature SigV4, identité du client, contrôle de santé.
+
+Sur AgentCore Runtime, chaque runtime est appelé par l'API `InvokeAgentRuntime`, exposée en HTTPS :
+    https://bedrock-agentcore.<région>.amazonaws.com/runtimes/<ARN encodé>/invocations
+et chaque appel est signé en SigV4 avec le rôle d'exécution de l'appelant (droit bedrock-agentcore:InvokeAgentRuntime).
+
+Pour ne jamais écrire d'ARN (donc de numéro de compte) dans le dépôt, un runtime est désigné par son nom dans le
+projet : `agentcore://orders`. Il est résolu au premier appel (`ListAgentRuntimes`) en `shopassist_<cible>_orders`,
+le nom que donne le CLI AgentCore (cible : AGENTCORE_TARGET, `default` par défaut).
+
+Ce module ne dépend que de botocore (importé au premier appel) : il sert à l'orchestrateur (httpx) comme aux agents
+(httpx2, client MCP).
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import time
+import uuid
+from functools import lru_cache
+from urllib.parse import quote, urlsplit
+
+SERVICE = "bedrock-agentcore"
+SCHEME = "agentcore://"
+GATEWAY_SCHEME = "agentcore-gateway://"     # passerelle d'outils désignée par son nom (module 4.6)
+CUSTOMER_HEADER = "x-customer-id"
+# AgentCore ne transmet au conteneur que les en-têtes de sa liste blanche (requestHeaderAllowlist) ; ce préfixe y est
+# toujours accepté. Les deux en-têtes sont envoyés, les serveurs lisent l'un ou l'autre.
+AGENTCORE_CUSTOMER_HEADER = "X-Amzn-Bedrock-AgentCore-Runtime-Custom-Customer-Id"
+SESSION_HEADER = "X-Amzn-Bedrock-AgentCore-Runtime-Session-Id"
+_HOST = re.compile(r"^bedrock-agentcore\.([a-z0-9-]+)\.amazonaws\.com$")
+_ARN = re.compile(r"^arn:aws[a-z-]*:bedrock-agentcore:([a-z0-9-]+):\d{12}:runtime/[A-Za-z0-9_-]+$")
+
+
+def region() -> str:
+    return os.getenv("AWS_REGION") or os.getenv("AWS_DEFAULT_REGION") or "eu-central-1"
+
+
+def is_agentcore_url(url: str) -> bool:
+    return url.startswith(SCHEME) or bool(_HOST.match(urlsplit(url).hostname or ""))
+
+
+def is_gateway_url(url: str) -> bool:
+    return url.startswith(GATEWAY_SCHEME) or (urlsplit(url).hostname or "").find(".gateway.bedrock-agentcore.") > 0
+
+
+@lru_cache(maxsize=8)
+def resolve_gateway(url: str) -> str:
+    """`agentcore-gateway://<nom>` → URL MCP de la passerelle (ListGateways) ; une URL HTTPS est renvoyée telle quelle."""
+    if not url.startswith(GATEWAY_SCHEME):
+        return url
+    import boto3
+    name = url[len(GATEWAY_SCHEME):].strip("/")
+    ctl = boto3.client("bedrock-agentcore-control", region_name=region())
+    for gw in ctl.list_gateways().get("items", []):
+        if gw.get("name") == name:
+            return ctl.get_gateway(gatewayIdentifier=gw["gatewayId"])["gatewayUrl"]
+    raise LookupError(f"Passerelle {name} introuvable : est-elle créée (make aws-gateway-create) ?")
+
+
+_TOKEN: dict[str, tuple[str, float]] = {}
+
+
+def gateway_token(secret_name: str | None = None) -> str:
+    """Jeton Cognito (client « agents », flux client_credentials) pour entrer dans la passerelle, mis en cache.
+
+    Le secret du client est lu dans Secrets Manager (GATEWAY_CLIENT_SECRET_NAME) : il n'est jamais dans le code.
+    """
+    import httpx
+    secret_name = secret_name or os.getenv("GATEWAY_CLIENT_SECRET_NAME", "shopassist/gateway-agents-client")
+    cached = _TOKEN.get(secret_name)
+    if cached and cached[1] > time.time() + 60:
+        return cached[0]
+    import boto3
+    cfg = json.loads(boto3.client("secretsmanager", region_name=region()).get_secret_value(SecretId=secret_name)["SecretString"])
+    r = httpx.post(cfg["token_url"], data={"grant_type": "client_credentials", "scope": cfg["scope"]},
+                   auth=(cfg["client_id"], cfg["client_secret"]), timeout=30)
+    r.raise_for_status()
+    token = r.json()
+    _TOKEN[secret_name] = (token["access_token"], time.time() + int(token.get("expires_in", 3600)))
+    return token["access_token"]
+
+
+def runtime_name(name: str) -> str:
+    """Nom AgentCore d'un runtime du projet : shopassist_<cible>_<runtime> (nommage du CLI AgentCore 1.0.3)."""
+    project = os.getenv("AGENTCORE_PROJECT", "shopassist")
+    return f"{project}_{os.getenv('AGENTCORE_TARGET', 'default')}_{name}"
+
+
+def runtime_url(arn: str, mcp: bool = False) -> str:
+    """URL HTTPS d'un runtime. A2A : la base des appels (Agent Card sous /.well-known/). MCP : le point /mcp."""
+    m = _ARN.match(arn)
+    if not m:
+        raise ValueError(f"ARN de runtime AgentCore invalide : {arn}")
+    base = f"https://bedrock-agentcore.{m.group(1)}.amazonaws.com/runtimes/{quote(arn, safe='')}/invocations"
+    return base + "?qualifier=DEFAULT" if mcp else base + "/"
+
+
+@lru_cache(maxsize=32)
+def _resolve_arn(name: str) -> str:
+    import boto3
+    client = boto3.client("bedrock-agentcore-control", region_name=region())
+    wanted, token = runtime_name(name), None
+    while True:
+        page = client.list_agent_runtimes(**({"nextToken": token} if token else {}))
+        for rt in page.get("agentRuntimes", []):
+            if rt.get("agentRuntimeName") == wanted:
+                return rt["agentRuntimeArn"]
+        token = page.get("nextToken")
+        if not token:
+            raise LookupError(f"Runtime AgentCore {wanted} introuvable : est-il déployé ?")
+
+
+def resolve(url: str, mcp: bool = False) -> str:
+    """`agentcore://<runtime>` → URL HTTPS du runtime déployé ; toute autre URL est renvoyée telle quelle."""
+    if not url.startswith(SCHEME):
+        return url
+    return runtime_url(_resolve_arn(url[len(SCHEME):].strip("/")), mcp=mcp)
+
+
+def session_id(key: str | None = None) -> str:
+    """Identifiant de session AgentCore (33 caractères au moins).
+
+    Sans clé : un nouvel identifiant (une session, donc une microVM, par appel). Avec une clé (le thread_id d'une
+    conversation) : toujours le même identifiant, pour que la reprise après approbation arrive dans la microVM qui
+    garde l'état du graphe, tant que la session n'a pas expiré.
+    """
+    if key:
+        return f"shopassist-{hashlib.sha256(key.encode()).hexdigest()[:40]}"
+    return f"shopassist-{uuid.uuid4().hex}{uuid.uuid4().hex[:8]}"
+
+
+def identity_headers(customer_id: str | None) -> dict[str, str]:
+    return {CUSTOMER_HEADER: customer_id, AGENTCORE_CUSTOMER_HEADER: customer_id} if customer_id else {}
+
+
+def customer_from_headers(headers: dict[bytes, bytes]) -> str | None:
+    """Client authentifié transmis par l'appelant (en-tête direct en local, préfixé AgentCore en cloud)."""
+    value = headers.get(CUSTOMER_HEADER.encode()) or headers.get(AGENTCORE_CUSTOMER_HEADER.lower().encode())
+    return value.decode() if value else None
+
+
+def sigv4_headers(method: str, url: str, headers: dict[str, str], body: bytes | None, credentials=None) -> dict[str, str]:
+    """En-têtes de signature SigV4 (Authorization, X-Amz-Date, X-Amz-Security-Token) d'une requête vers AgentCore."""
+    from botocore.auth import SigV4Auth
+    from botocore.awsrequest import AWSRequest
+    if credentials is None:
+        import botocore.session
+        credentials = botocore.session.get_session().get_credentials()
+        if credentials is None:
+            raise RuntimeError("Aucun identifiant AWS pour signer l'appel AgentCore (rôle ou session SSO)")
+    host = urlsplit(url).hostname or ""
+    m = _HOST.match(host)
+    signed = {k: v for k, v in headers.items() if k.lower() in ("content-type", SESSION_HEADER.lower())
+              or k.lower().startswith("x-amzn-bedrock-agentcore-runtime-custom-") or k.lower() == CUSTOMER_HEADER}
+    request = AWSRequest(method=method, url=url, data=body or b"", headers=signed)
+    SigV4Auth(credentials, SERVICE, m.group(1) if m else region()).add_auth(request)
+    return {k: v for k, v in request.headers.items() if k.lower() in ("authorization", "x-amz-date", "x-amz-security-token")}
+
+
+def sigv4_auth(auth_base):
+    """Classe d'authentification SigV4 pour httpx ou httpx2 (même interface `Auth`) : `sigv4_auth(httpx.Auth)()`."""
+
+    class SigV4(auth_base):
+        requires_request_body = True
+
+        def __init__(self, credentials=None):
+            self.credentials = credentials
+
+        def auth_flow(self, request):
+            request.headers.update(sigv4_headers(request.method, str(request.url), dict(request.headers),
+                                                 request.content, self.credentials))
+            yield request
+
+    return SigV4
+
+
+def guardrail_config() -> dict | None:
+    """Garde-fou Bedrock (module 4.6) pour les appels Converse, si GUARDRAIL_ID est défini."""
+    if not os.getenv("GUARDRAIL_ID"):
+        return None
+    return {"guardrailIdentifier": os.environ["GUARDRAIL_ID"], "guardrailVersion": os.getenv("GUARDRAIL_VERSION", "DRAFT")}
+
+
+class PingMiddleware:
+    """GET /ping : contrôle de santé d'AgentCore Runtime, demandé pour tous les protocoles (A2A compris)."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and scope.get("path") == "/ping" and scope.get("method") in ("GET", "HEAD"):
+            body = json.dumps({"status": "Healthy", "time_of_last_update": int(time.time())}).encode()
+            await send({"type": "http.response.start", "status": 200,
+                        "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(body)).encode())]})
+            await send({"type": "http.response.body", "body": body})
+            return
+        return await self.app(scope, receive, send)
+
+
+class A2AVersionMiddleware:
+    """En-tête A2A-Version par défaut pour un serveur A2A 1.x.
+
+    a2a-sdk interprète une requête sans en-tête A2A-Version comme du protocole 0.3. Or AgentCore Runtime ne transmet
+    au conteneur que les en-têtes de sa liste blanche : l'en-tête envoyé par le client (1.0) n'arrive pas, et le
+    serveur répond « A2A version '0.3' is not supported ». Sans en-tête, on considère donc la version du serveur.
+    """
+
+    def __init__(self, app, version: str = "1.0"):
+        self.app, self.version = app, version.encode()
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and not any(k.lower() == b"a2a-version" for k, _ in scope.get("headers") or []):
+            scope = {**scope, "headers": [*scope.get("headers", []), (b"a2a-version", self.version)]}
+        return await self.app(scope, receive, send)

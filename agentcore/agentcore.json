@@ -1,0 +1,333 @@
+{
+  "name": "shopassist",
+  "version": 2,
+  "managedBy": "CDK",
+  "runtimes": [
+    {
+      "name": "orchestrator",
+      "description": "Orchestrateur LangGraph : routage (Nova Micro), délégation A2A, validation humaine",
+      "build": "Container",
+      "codeLocation": "core/orchestrator",
+      "buildContextPath": ".",
+      "dockerfile": "core/orchestrator/Dockerfile",
+      "entrypoint": "shopassist_orchestrator/server.py",
+      "protocol": "HTTP",
+      "modelProvider": "Bedrock",
+      "modelId": "eu.amazon.nova-2-lite-v1:0",
+      "envVars": [
+        {
+          "name": "LLM_PROVIDER",
+          "value": "bedrock"
+        },
+        {
+          "name": "AWS_REGION",
+          "value": "eu-central-1"
+        },
+        {
+          "name": "BEDROCK_MODEL_MAIN",
+          "value": "eu.amazon.nova-2-lite-v1:0"
+        },
+        {
+          "name": "BEDROCK_MODEL_SMALL",
+          "value": "eu.amazon.nova-micro-v1:0"
+        },
+        {
+          "name": "GUARDRAIL_ID",
+          "value": "7ju4x31pof1n"
+        },
+        {
+          "name": "GUARDRAIL_VERSION",
+          "value": "1"
+        },
+        {
+          "name": "PORT",
+          "value": "8080"
+        },
+        {
+          "name": "CLOUD",
+          "value": "aws"
+        },
+        {
+          "name": "AGENTS_CATALOG",
+          "value": "/src/config/agents.aws.yaml"
+        },
+        {
+          "name": "PRICES_FILE",
+          "value": "/src/config/prices.yaml"
+        },
+        {
+          "name": "AGENTCORE_TARGET",
+          "value": "default"
+        }
+      ],
+      "additionalPolicies": [
+        "../../agentcore/policies/invoke-runtimes.json",
+        "../../agentcore/policies/guardrail.json",
+        "../../agentcore/policies/memory.json"
+      ]
+    },
+    {
+      "name": "orders",
+      "description": "Agent Commandes (Strands, A2A 0.3) : statut, suivi, stock",
+      "build": "Container",
+      "codeLocation": "agents/orders-strands",
+      "buildContextPath": ".",
+      "dockerfile": "agents/orders-strands/Dockerfile",
+      "entrypoint": "orders_agent/server.py",
+      "protocol": "A2A",
+      "modelProvider": "Bedrock",
+      "modelId": "eu.amazon.nova-2-lite-v1:0",
+      "envVars": [
+        {
+          "name": "LLM_PROVIDER",
+          "value": "bedrock"
+        },
+        {
+          "name": "AWS_REGION",
+          "value": "eu-central-1"
+        },
+        {
+          "name": "BEDROCK_MODEL_MAIN",
+          "value": "eu.amazon.nova-2-lite-v1:0"
+        },
+        {
+          "name": "BEDROCK_MODEL_SMALL",
+          "value": "eu.amazon.nova-micro-v1:0"
+        },
+        {
+          "name": "GUARDRAIL_ID",
+          "value": "7ju4x31pof1n"
+        },
+        {
+          "name": "GUARDRAIL_VERSION",
+          "value": "1"
+        },
+        {
+          "name": "PORT",
+          "value": "9000"
+        },
+        {
+          "name": "STRICT_IDENTITY",
+          "value": "true"
+        },
+        {
+          "name": "AGENTCORE_TARGET",
+          "value": "default"
+        },
+        {
+          "name": "TOOLS_GATEWAY_URL",
+          "value": "agentcore://mcp_orders"
+        },
+        {
+          "name": "GATEWAY_CLIENT_SECRET_NAME",
+          "value": "shopassist/gateway-agents-client"
+        }
+      ],
+      "requestHeaderAllowlist": [
+        "X-Amzn-Bedrock-AgentCore-Runtime-Custom-Customer-Id"
+      ],
+      "additionalPolicies": [
+        "../../agentcore/policies/invoke-runtimes.json",
+        "../../agentcore/policies/guardrail.json",
+        "../../agentcore/policies/gateway-client.json"
+      ]
+    },
+    {
+      "name": "knowledge",
+      "description": "Agent Connaissance (Google ADK, A2A 1.0) : politiques et catalogue, avec sources",
+      "build": "Container",
+      "codeLocation": "agents/knowledge-adk",
+      "buildContextPath": ".",
+      "dockerfile": "agents/knowledge-adk/Dockerfile",
+      "entrypoint": "knowledge_agent/server.py",
+      "protocol": "A2A",
+      "modelProvider": "Bedrock",
+      "modelId": "eu.amazon.nova-2-lite-v1:0",
+      "envVars": [
+        {
+          "name": "LLM_PROVIDER",
+          "value": "bedrock"
+        },
+        {
+          "name": "AWS_REGION",
+          "value": "eu-central-1"
+        },
+        {
+          "name": "BEDROCK_MODEL_MAIN",
+          "value": "eu.amazon.nova-2-lite-v1:0"
+        },
+        {
+          "name": "BEDROCK_MODEL_SMALL",
+          "value": "eu.amazon.nova-micro-v1:0"
+        },
+        {
+          "name": "GUARDRAIL_ID",
+          "value": "7ju4x31pof1n"
+        },
+        {
+          "name": "GUARDRAIL_VERSION",
+          "value": "1"
+        },
+        {
+          "name": "PORT",
+          "value": "9000"
+        },
+        {
+          "name": "KNOWLEDGE_BACKEND",
+          "value": "bedrock-kb"
+        },
+        {
+          "name": "KNOWLEDGE_BASE_ID",
+          "value": "RLZJZZGRIX"
+        },
+        {
+          "name": "AGENTCORE_TARGET",
+          "value": "default"
+        }
+      ],
+      "requestHeaderAllowlist": [
+        "X-Amzn-Bedrock-AgentCore-Runtime-Custom-Customer-Id"
+      ],
+      "additionalPolicies": [
+        "../../agentcore/policies/guardrail.json",
+        "../../agentcore/policies/knowledge-base.json"
+      ]
+    },
+    {
+      "name": "refund",
+      "description": "Agent Remboursement (Agent Framework, A2A 1.0) : seuil et validation humaine",
+      "build": "Container",
+      "codeLocation": "agents/refund-maf",
+      "buildContextPath": ".",
+      "dockerfile": "agents/refund-maf/Dockerfile",
+      "entrypoint": "refund_agent/server.py",
+      "protocol": "A2A",
+      "modelProvider": "Bedrock",
+      "modelId": "eu.amazon.nova-2-lite-v1:0",
+      "envVars": [
+        {
+          "name": "LLM_PROVIDER",
+          "value": "bedrock"
+        },
+        {
+          "name": "AWS_REGION",
+          "value": "eu-central-1"
+        },
+        {
+          "name": "BEDROCK_MODEL_MAIN",
+          "value": "eu.amazon.nova-2-lite-v1:0"
+        },
+        {
+          "name": "BEDROCK_MODEL_SMALL",
+          "value": "eu.amazon.nova-micro-v1:0"
+        },
+        {
+          "name": "GUARDRAIL_ID",
+          "value": "7ju4x31pof1n"
+        },
+        {
+          "name": "GUARDRAIL_VERSION",
+          "value": "1"
+        },
+        {
+          "name": "PORT",
+          "value": "9000"
+        },
+        {
+          "name": "STRICT_IDENTITY",
+          "value": "true"
+        },
+        {
+          "name": "AGENTCORE_TARGET",
+          "value": "default"
+        },
+        {
+          "name": "TOOLS_GATEWAY_URL",
+          "value": "agentcore://mcp_orders"
+        }
+      ],
+      "requestHeaderAllowlist": [
+        "X-Amzn-Bedrock-AgentCore-Runtime-Custom-Customer-Id"
+      ],
+      "additionalPolicies": [
+        "../../agentcore/policies/invoke-runtimes.json",
+        "../../agentcore/policies/guardrail.json"
+      ]
+    },
+    {
+      "name": "analyst",
+      "description": "Agent Analyste (LangGraph, A2A 1.0) : rapports pour les opérateurs",
+      "build": "Container",
+      "codeLocation": "agents/analyst",
+      "buildContextPath": ".",
+      "dockerfile": "agents/analyst/Dockerfile",
+      "entrypoint": "analyst_agent/server.py",
+      "protocol": "A2A",
+      "modelProvider": "Bedrock",
+      "modelId": "eu.amazon.nova-2-lite-v1:0",
+      "envVars": [
+        {
+          "name": "LLM_PROVIDER",
+          "value": "bedrock"
+        },
+        {
+          "name": "AWS_REGION",
+          "value": "eu-central-1"
+        },
+        {
+          "name": "BEDROCK_MODEL_MAIN",
+          "value": "eu.amazon.nova-2-lite-v1:0"
+        },
+        {
+          "name": "BEDROCK_MODEL_SMALL",
+          "value": "eu.amazon.nova-micro-v1:0"
+        },
+        {
+          "name": "PORT",
+          "value": "9000"
+        },
+        {
+          "name": "AGENTCORE_TARGET",
+          "value": "default"
+        }
+      ],
+      "requestHeaderAllowlist": [
+        "X-Amzn-Bedrock-AgentCore-Runtime-Custom-Customer-Id"
+      ],
+      "additionalPolicies": [
+        "../../agentcore/policies/code-interpreter.json"
+      ]
+    },
+    {
+      "name": "mcp_orders",
+      "description": "Serveur MCP Commandes : outils de commandes, suivi et stock",
+      "build": "Container",
+      "codeLocation": "mcp-servers/orders",
+      "buildContextPath": ".",
+      "dockerfile": "mcp-servers/orders/Dockerfile",
+      "entrypoint": "orders_mcp/server.py",
+      "protocol": "MCP",
+      "envVars": [
+        {
+          "name": "PORT",
+          "value": "8000"
+        },
+        {
+          "name": "STRICT_IDENTITY",
+          "value": "true"
+        },
+        {
+          "name": "MCP_ALLOWED_HOSTS",
+          "value": "*"
+        },
+        {
+          "name": "AGENTCORE_TARGET",
+          "value": "default"
+        }
+      ],
+      "requestHeaderAllowlist": [
+        "X-Amzn-Bedrock-AgentCore-Runtime-Custom-Customer-Id"
+      ]
+    }
+  ]
+}

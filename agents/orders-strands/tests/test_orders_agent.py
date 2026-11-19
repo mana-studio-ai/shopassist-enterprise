@@ -67,3 +67,11 @@ def test_suivi_de_sa_commande(agent_url):
 def test_commande_d_un_autre_client_refusee(agent_url):
     out = _send(agent_url, "Statut de la commande CMD-100003 du client C002", "C001")
     assert "refusé" in out, out
+
+
+def test_outils_prefixes_derriere_la_passerelle(monkeypatch):
+    from orders_agent import tools
+    monkeypatch.setattr(tools, "MCP_URL", "agentcore-gateway://shopassist-gateway")
+    assert tools.tool_name("get_tracking") == "orders-tools___get_tracking"
+    monkeypatch.setattr(tools, "MCP_URL", "http://localhost:8100/mcp")
+    assert tools.tool_name("get_tracking") == "get_tracking"

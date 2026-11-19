@@ -3,7 +3,7 @@ name = "shopassist-orders-agent"
 version = "1.2.0"
 description = "Agent Commandes de ShopAssist Enterprise (Strands Agents, exposé en A2A)"
 requires-python = ">=3.11"
-dependencies = ["strands-agents[a2a]==1.65.0", "mcp>=2.3,<3", "uvicorn>=0.30"]
+dependencies = ["strands-agents[a2a]==1.65.0", "mcp>=2.3,<3", "uvicorn>=0.30", "boto3>=1.40", "shopassist-domain"]
 
 [project.optional-dependencies]
 bedrock = ["boto3>=1.40"]

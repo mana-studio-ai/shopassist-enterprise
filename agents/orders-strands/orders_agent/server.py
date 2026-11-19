@@ -8,6 +8,8 @@ from strands import Agent
 from strands.multiagent.a2a import A2AServer
 from strands.multiagent.a2a.executor import StrandsA2AExecutor
 
+from shopassist_domain.agentcore import PingMiddleware, customer_from_headers, guardrail_config
+
 from .tools import ALL_TOOLS, caller_customer_id, tool_calls
 
 SYSTEM_PROMPT = (
@@ -24,7 +26,10 @@ def get_model():
         return FakeOrdersModel()
     if provider == "bedrock":
         from strands.models import BedrockModel
-        return BedrockModel(model_id=os.environ["BEDROCK_MODEL_MAIN"], region_name=os.getenv("AWS_REGION"))
+        guard = guardrail_config()      # garde-fou du module 4.6 sur chaque appel Converse, si GUARDRAIL_ID est défini
+        return BedrockModel(model_id=os.environ["BEDROCK_MODEL_MAIN"], region_name=os.getenv("AWS_REGION"),
+                            **({"guardrail_id": guard["guardrailIdentifier"], "guardrail_version": guard["guardrailVersion"]}
+                               if guard else {}))
     raise ValueError(f"LLM_PROVIDER non géré par l'agent Commandes : {provider}")
 
 
@@ -82,7 +87,7 @@ class SecuredA2AServer(A2AServer):
 
 
 class IdentityMiddleware:
-    """Copie l'en-tête x-customer-id de l'appel A2A dans le contexte, pour les outils."""
+    """Copie le client authentifié de l'appel A2A (x-customer-id, ou l'en-tête préfixé d'AgentCore) dans le contexte."""
 
     def __init__(self, app):
         self.app = app
@@ -90,8 +95,7 @@ class IdentityMiddleware:
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
-        value = dict(scope.get("headers") or []).get(b"x-customer-id")
-        token = caller_customer_id.set(value.decode() if value else None)
+        token = caller_customer_id.set(customer_from_headers(dict(scope.get("headers") or [])))
         calls = tool_calls.set([])
         try:
             return await self.app(scope, receive, send)
@@ -109,7 +113,7 @@ def app(port: int | None = None):
                        skills=None, enable_a2a_compliant_streaming=True)
     server.request_handler.agent_executor = TracingExecutor(
         agent_factory=lambda context_id: build_agent(), enable_a2a_compliant_streaming=True)
-    return IdentityMiddleware(server.to_starlette_app())
+    return PingMiddleware(IdentityMiddleware(server.to_starlette_app()))
 
 
 if __name__ == "__main__":
