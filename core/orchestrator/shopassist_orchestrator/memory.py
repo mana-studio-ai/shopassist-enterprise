@@ -33,20 +33,31 @@ def _id(value: str) -> str:
     return _SAFE_ID.sub("-", value)[:100] or "anonyme"
 
 
-def retrieve(customer_id: str, question: str, client=None) -> list[str]:
-    """Préférences et faits connus du client, pertinents pour la question (3 au plus par espace de noms)."""
+def summary(counts: dict[str, int]) -> str:
+    """« 1 préférence, 0 fait » : résumé de la trace (le contenu des souvenirs n'y figure pas)."""
+    p, f = counts.get("preferences", 0), counts.get("facts", 0)
+    return f"{p} préférence{'s' if p > 1 else ''}, {f} fait{'s' if f > 1 else ''}"
+
+
+def retrieve(customer_id: str, question: str, client=None, counts: dict | None = None) -> list[str]:
+    """Préférences et faits connus du client, pertinents pour la question (3 au plus par espace de noms).
+
+    counts reçoit le nombre de souvenirs retenus par espace de noms (preferences, facts), pour la trace.
+    """
     mid = memory_id()
     if not mid:
         return []
     client = client or _client()
     found: list[str] = []
-    for template in NAMESPACES.values():
+    for kind, template in NAMESPACES.items():
         r = client.retrieve_memory_records(memoryId=mid, namespace=template.format(actor=_id(customer_id)),
                                            searchCriteria={"searchQuery": question, "topK": 3}, maxResults=3)
         for rec in r.get("memoryRecordSummaries", []):
             text = (rec.get("content") or {}).get("text", "").strip()
             if text and text not in found:
                 found.append(text)
+                if counts is not None:
+                    counts[kind] = counts.get(kind, 0) + 1
     return found
 
 

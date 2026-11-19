@@ -429,7 +429,8 @@ def policy_attach(a) -> None:
                        protocolType=gw["protocolType"], authorizerType=gw["authorizerType"],
                        policyEngineConfiguration={"arn": engine["policyEngineArn"], "mode": mode}, **params)
     status = wait_for(lambda: ctl.get_gateway(gatewayIdentifier=gw["gatewayId"])["status"], what="Passerelle")
-    save_state(POLICY_MODE=mode)
+    history = [x for x in load_state().get("POLICY_MODES", "").split(",") if x][-9:]
+    save_state(POLICY_MODE=mode, POLICY_MODES=",".join(history + [f"{int(time.time())}:{mode}"]))
     say(f"Passerelle {gw['name']} : {status}, moteur {ENGINE} en mode {mode}")
     say("  LOG_ONLY : tout passe, les refus sont journalisés (« would deny »)" if mode == "LOG_ONLY"
         else "  ENFORCE : un appel d'outil non autorisé est refusé par la passerelle")
@@ -443,45 +444,90 @@ def _flatten(d, prefix=""):
         yield prefix.rstrip("."), d
 
 
+def _customer_of(sub: str, cache: dict) -> str:
+    """Client (custom:customer_id) d'un utilisateur Cognito, d'après le sub du principal Cedar."""
+    if sub not in cache:
+        cache[sub] = "?"
+        pool = load_state().get("COGNITO_USER_POOL_ID")
+        if pool:
+            users = client("cognito-idp").list_users(UserPoolId=pool, Filter=f'sub = "{sub}"').get("Users", [])
+            attrs = {x["Name"]: x["Value"] for u in users for x in u.get("Attributes", [])}
+            cache[sub] = attrs.get("custom:customer_id") or ("service" if not users else "?")
+    return cache[sub]
+
+
+def _mode_at(ts: float, history: list[tuple[float, str]]) -> str:
+    mode = "?"
+    for since, m in history:
+        if since <= ts:
+            mode = m
+    return mode
+
+
 def policy_decisions(a) -> None:
-    """Dernières décisions de Policy : journaux de la passerelle, et compteurs du mode LOG_ONLY (métriques)."""
-    limit = int((a.rest or ["10"])[0])
+    """Dernières décisions de Policy, reconstituées requête par requête depuis les journaux de la passerelle.
+
+    Le mode se déduit de la suite de la requête : refus appliqué (« Tool Execution Denied ») = ENFORCE ; outil
+    exécuté malgré un refus = LOG_ONLY (« would deny »). Pour un ALLOW, le mode est celui en vigueur à cet instant
+    (historique tenu par make aws-policy-attach).
+    """
+    limit = int((a.rest or ["8"])[0])
     state = load_state()
     group = state.get("GATEWAY_LOG_GROUP")
-    rows = []
-    if group:
-        logs = client("logs")
-        try:
-            events = logs.filter_log_events(logGroupName=group, startTime=int((time.time() - 3 * 3600) * 1000),
-                                            filterPattern="?policy ?Policy ?decision ?Decision ?Authorize")["events"]
-        except logs.exceptions.ResourceNotFoundException:
-            events = []
-        for e in events[-limit:]:
+    if not group:
+        say("Journaux de la passerelle non activés : lancer make aws-policy-attach")
+        return
+    history = [(float(t), m) for t, m in (x.split(":") for x in state.get("POLICY_MODES", "").split(",") if ":" in x)]
+    logs, start = client("logs"), int((time.time() - 3 * 3600) * 1000)
+    requests: dict[str, dict] = {}
+    kw = {"logGroupName": group, "startTime": start}
+    while True:
+        r = logs.filter_log_events(**kw)
+        for e in r.get("events", []):
             try:
-                rec = dict(_flatten(json.loads(e["message"])))
+                rec = json.loads(e["message"])
             except ValueError:
-                rec = {"message": e["message"]}
-            pick = lambda *keys: next((str(v) for k, v in rec.items() if any(x in k.lower() for x in keys) and v not in (None, "")), "")
-            decision = pick("decision", "effect") or ("deny" if "denied" in e["message"].lower() else "")
-            tool = pick("toolname", "tool_name", "action", "tool")
-            mode = pick("mode")
-            rows.append(f"{time.strftime('%H:%M:%S', time.localtime(e['timestamp'] / 1000))}  "
-                        f"{decision.upper() or '?':<6} {tool[:44]:<44} {mode}")
-    say(f"Décisions de Policy (3 dernières heures, {len(rows)}) :")
-    for r in rows:
-        say(f"  {r}")
-    if not rows:
-        say("  aucune décision journalisée pour l'instant (quelques minutes de délai)")
-    eid = state.get("POLICY_ENGINE_ID")
-    if eid:
-        cw = client("cloudwatch")
-        for metric, label in (("LogOnlyMatches", "LOG_ONLY : refus qui auraient été appliqués (would deny)"),
-                              ("LogOnlyDecisionFlips", "LOG_ONLY : décisions inversées par le mode journal")):
-            pts = cw.get_metric_statistics(Namespace="AWS/Bedrock-AgentCore", MetricName=metric,
-                                           Dimensions=[{"Name": "PolicyEngine", "Value": eid}],
-                                           StartTime=time.time() - 3 * 3600, EndTime=time.time(),
-                                           Period=3 * 3600, Statistics=["Sum"])["Datapoints"]
-            say(f"  {label} : {int(sum(p['Sum'] for p in pts))}")
+                continue
+            body, rid = rec.get("body") or {}, rec.get("request_id")
+            req = requests.setdefault(rid, {"ts": e["timestamp"] / 1000})
+            log = str(body.get("log", ""))
+            if m := re.search(r"name=([\w-]+___[\w-]+)", str(body.get("requestBody", ""))):
+                req["tool"] = m.group(1)
+                if c := re.search(r"customer_id=(\w+)", str(body.get("requestBody", ""))):
+                    req["asked"] = c.group(1)
+            if isinstance(body.get("policy"), dict):
+                req["policy"], req["ts"] = body["policy"], e["timestamp"] / 1000
+            if log.startswith("Executing tool"):
+                req["executed"] = True
+            if log.startswith("Tool Execution Denied"):
+                req["enforced"] = True
+        if not r.get("nextToken"):
+            break
+        kw["nextToken"] = r["nextToken"]
+    rows, cache, last = [], {}, None
+    for req in sorted((x for x in requests.values() if x.get("policy") and x.get("tool")), key=lambda x: x["ts"]):
+        pol = req["policy"]
+        decision = pol.get("decision", "?")
+        mode = _mode_at(req["ts"], history)
+        if decision == "DENY" and (req.get("enforced") or req.get("executed")):
+            mode = "ENFORCE" if req.get("enforced") else "LOG_ONLY"     # déduit de la suite de la requête
+        elif mode == "?":
+            mode = last or state.get("POLICY_MODE", "?")                # avant l'historique : dernier mode connu
+        last = mode
+        who = _customer_of(pol.get("principal", {}).get("entityId", ""), cache)
+        if decision == "DENY" and not pol.get("determiningPolicies"):
+            why = f"aucune politique ne l'autorise pour {who} → {req.get('asked', '?')}"
+        else:
+            why = "politique " + ", ".join(x.rsplit("-", 1)[0] for x in pol.get("determiningPolicies", []))
+        label = "WOULD DENY" if decision == "DENY" and mode == "LOG_ONLY" else decision
+        rows.append((req["ts"], mode, label, req["tool"], why))
+    shown = rows[-limit:]
+    say(f"Décisions de Policy (3 dernières heures) : {len(rows)}, dont {len(shown)} affichées")
+    for ts, mode, label, tool, why in shown:
+        say(f"  {time.strftime('%H:%M:%S', time.localtime(ts))}  {mode:<8} {label:<10} {tool:<38} {why}"[:150])
+    count = lambda m, d: sum(1 for r in shown if r[1] == m and r[2] == d)
+    say(f"Sur ces lignes : LOG_ONLY {count('LOG_ONLY', 'WOULD DENY')} would deny · "
+        f"ENFORCE {count('ENFORCE', 'DENY')} deny · {sum(1 for r in shown if r[2] == 'ALLOW')} allow")
 
 
 # --- 5.3 IAM ------------------------------------------------------------------------------------------

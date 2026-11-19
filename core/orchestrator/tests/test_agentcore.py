@@ -285,7 +285,7 @@ def test_memoire_preferences_et_enregistrement(monkeypatch):
     monkeypatch.setattr(memory, "_client", lambda: FakeMemory())
     out = asyncio.run(graph.route({"customer_id": "C001", "question": "Je veux recommander la montre."}))
     step = next(s for s in out["trace"] if s["step"] == "memory.retrieve")
-    assert step["records"] == 1 and "point relais" in step["detail"]
+    assert step["records"] == 1 and step["detail"] == "1 préférence, 0 fait"   # sans le texte du souvenir
     assert calls["retrieve"] == ["/customers/C001/preferences", "/customers/C001/facts"]
     sent = {}
 
@@ -403,3 +403,32 @@ def test_session_agentcore_dans_le_baggage_opentelemetry():
     finally:
         context.detach(token)
     assert session_context(Request({"type": "http", "headers": []})) is None
+
+
+def test_trace_memoire_sans_contenu():
+    """La trace résume les souvenirs retrouvés (« 1 préférence, 0 fait »), sans leur texte."""
+    from shopassist_orchestrator import memory
+
+    class Fake:
+        def retrieve_memory_records(self, memoryId, namespace, **kw):
+            text = "Préfère la livraison en point relais" if namespace.endswith("preferences") else ""
+            return {"memoryRecordSummaries": [{"content": {"text": text}}] if text else []}
+    import os
+    os.environ["AGENTCORE_MEMORY_ID"] = "m-test"
+    try:
+        counts = {}
+        found = memory.retrieve("C001", "colis", Fake(), counts)
+    finally:
+        del os.environ["AGENTCORE_MEMORY_ID"]
+    assert found and memory.summary(counts) == "1 préférence, 0 fait"
+
+
+def test_aws_ask_sans_titres_markdown():
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).parents[3] / "scripts" / "cloud"))
+    from agentcore_ask import plain, trace_line
+    assert plain("### Statut\n**Livrée**") == "Statut\nLivrée"
+    line = trace_line([{"step": "tool", "name": "get_order_status", "refused_by": "mcp"},
+                       {"step": "policy", "decision": "deny", "tool": "orders-tools___get_order_status"}])
+    assert line == "tool get_order_status refusé (serveur MCP) → policy deny (orders-tools___get_order_status)"

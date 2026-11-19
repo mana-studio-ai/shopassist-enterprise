@@ -109,3 +109,29 @@ def test_refus_policy_dans_la_trace(monkeypatch):
     finally:
         tools.tool_calls.reset(calls)
     assert record["policy"] == "deny" and "refusé" in out["error"]
+
+
+def test_refus_policy_en_erreur_jsonrpc_et_refus_du_serveur_mcp(monkeypatch):
+    """ENFORCE : la passerelle répond par une erreur JSON-RPC (dans un ExceptionGroup) ; le serveur MCP, lui,
+    renvoie une erreur d'identité. Les deux refus sont distingués dans la trace."""
+    import asyncio
+    from orders_agent import tools
+    monkeypatch.setattr(tools, "MCP_URL", "agentcore-gateway://shopassist-gateway")
+
+    async def enforce(name, args):
+        raise ExceptionGroup("unhandled errors in a TaskGroup", [RuntimeError(
+            "Tool Execution Denied: Tool call not allowed due to policy enforcement [No policy applies]")])
+
+    async def mcp_refuse(name, args):
+        return {"error": "Accès refusé : ce client n'est pas le client authentifié."}
+
+    for fake, key in ((enforce, "policy"), (mcp_refuse, "refused_by")):
+        monkeypatch.setattr(tools, "_call_mcp", fake)
+        calls = tools.tool_calls.set([])
+        try:
+            out = asyncio.run(tools._call("get_order_status", {"customer_id": "C002", "order_id": "CMD-100003"}))
+            record = tools.tool_calls.get()[0]
+        finally:
+            tools.tool_calls.reset(calls)
+        assert key in record and "que les commandes du compte" in out["error"]
+    assert record["refused_by"] == "mcp"
