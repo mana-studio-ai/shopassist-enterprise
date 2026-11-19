@@ -227,10 +227,218 @@ def identity_list(_a) -> None:
         say(f"  {n}")
 
 
+# --- 5.2 Policy (Cedar) -------------------------------------------------------------------------------
+ENGINE = f"{PREFIX}_policies"
+CEDAR = ROOT / "agentcore" / "policies" / "cedar"
+# Politique écrite en langage naturel, traduite en Cedar par AgentCore (StartPolicyGeneration).
+NATURAL = ("Autoriser l'outil get_order_status de la cible orders-tools uniquement lorsque le paramètre "
+           "customer_id de l'appel est égal au claim customer_id du jeton de l'utilisateur.")
+
+
+def _gateway() -> dict:
+    return client("bedrock-agentcore-control").get_gateway(gatewayIdentifier=need("GATEWAY_ID", "aws-gateway-create"))
+
+
+def _engine(ctl) -> dict:
+    """Moteur de politiques shopassist_policies (créé s'il manque)."""
+    engines, tok = [], None
+    while True:
+        r = ctl.list_policy_engines(**({"nextToken": tok} if tok else {}))
+        engines += r.get("policyEngines", [])
+        tok = r.get("nextToken")
+        if not tok:
+            break
+    found = next((e for e in engines if e["name"] == ENGINE), None)
+    if found is None:
+        found = ctl.create_policy_engine(name=ENGINE, description="Politiques Cedar des outils ShopAssist",
+                                         tags={"Project": PREFIX})
+    eid = found["policyEngineId"]
+    wait_for(lambda: ctl.get_policy_engine(policyEngineId=eid)["status"], ready=("ACTIVE",), what="Moteur de politiques")
+    save_state(POLICY_ENGINE_ID=eid)
+    return ctl.get_policy_engine(policyEngineId=eid)
+
+
+def _policies(ctl, eid: str) -> dict[str, dict]:
+    out, tok = {}, None
+    while True:
+        r = ctl.list_policies(policyEngineId=eid, **({"nextToken": tok} if tok else {}))
+        out.update({p["name"]: p for p in r.get("policies", [])})
+        tok = r.get("nextToken")
+        if not tok:
+            break
+    return out
+
+
+def _show_cedar(statement: str, gateway_arn: str) -> None:
+    for line in statement.replace(gateway_arn, "<passerelle shopassist-gateway>").strip().splitlines()[:14]:
+        say(f"    {line}")
+
+
+def _generate(ctl, eid: str, gateway_arn: str) -> dict | None:
+    """Traduction de NATURAL en Cedar par AgentCore ; None si la génération échoue ou n'est pas valide."""
+    gen = ctl.start_policy_generation(policyEngineId=eid, name=f"gen_{int(time.time())}",
+                                      resource={"arn": gateway_arn}, content={"rawText": NATURAL})
+    gid = gen["policyGenerationId"]
+    status = wait_for(lambda: ctl.get_policy_generation(policyEngineId=eid, policyGenerationId=gid)["status"],
+                      ready=("GENERATED",), failed=("GENERATE_FAILED",), timeout=300, what="Génération Cedar")
+    assets = ctl.list_policy_generation_assets(policyEngineId=eid, policyGenerationId=gid).get("policyGenerationAssets", [])
+    valid = [a for a in assets if all(f.get("type") == "VALID" for f in a.get("findings", []))
+             and a.get("definition", {}).get("cedar", {}).get("statement")]
+    say(f"Génération en langage naturel : {status}, {len(assets)} proposition(s), {len(valid)} valide(s)")
+    return {"generation": gid, **valid[0]} if valid else None
+
+
+def _create(ctl, eid: str, name: str, definition: dict, known: dict) -> str:
+    if name in known:
+        return "existe déjà"
+    p = ctl.create_policy(policyEngineId=eid, name=name, definition=definition, validationMode="FAIL_ON_ANY_FINDINGS",
+                          description="Politique ShopAssist (module 5.2)")
+    status = wait_for(lambda: ctl.get_policy(policyEngineId=eid, policyId=p["policyId"])["status"],
+                      ready=("ACTIVE",), what=f"Politique {name}")
+    return status.lower()
+
+
+def policy_create(_a) -> None:
+    """Moteur shopassist_policies, politique get_order_status générée en langage naturel, et les autres outils."""
+    ctl = client("bedrock-agentcore-control")
+    gateway_arn = _gateway()["gatewayArn"]
+    eid = _engine(ctl)["policyEngineId"]
+    say(f"Moteur de politiques {ENGINE} : ACTIVE (refus par défaut : un outil sans politique est bloqué)")
+    known = _policies(ctl, eid)
+    say(f"Demande : « {NATURAL} »")
+    generated = None if "client_get_order_status" in known else _generate(ctl, eid, gateway_arn)
+    if generated:
+        say("  Cedar généré par AgentCore :")
+        _show_cedar(generated["definition"]["cedar"]["statement"], gateway_arn)
+        definition = {"policyGeneration": {"policyGenerationId": generated["generation"],
+                                           "policyGenerationAssetId": generated["policyGenerationAssetId"]}}
+        say(f"  client_get_order_status : {_create(ctl, eid, 'client_get_order_status', definition, known)}")
+    else:
+        if "client_get_order_status" not in known:
+            say("  Génération non retenue : Cedar fourni dans le dépôt (agentcore/policies/cedar) :")
+            _show_cedar((CEDAR / "client_get_order_status.cedar").read_text(), "{{GATEWAY_ARN}}")
+    for path in sorted(CEDAR.glob("*.cedar")):
+        if path.stem == "client_get_order_status" and (generated or path.stem in known):
+            continue
+        statement = path.read_text().replace("{{GATEWAY_ARN}}", gateway_arn)
+        say(f"  {path.stem:<32} {_create(ctl, eid, path.stem, {'cedar': {'statement': statement}}, known)}")
+    say("Prochaine étape : make aws-policy-attach MODE=LOG_ONLY")
+
+
+def _gateway_role_allows_policy(gw: dict, engine_arn: str) -> None:
+    """Droits du rôle de la passerelle pour interroger le moteur de politiques (sinon tout appel est refusé)."""
+    role = gw["roleArn"].rsplit("/", 1)[-1]
+    client("iam").put_role_policy(RoleName=role, PolicyName=f"{PREFIX}-gateway-policy-engine", PolicyDocument=json.dumps({
+        "Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Action": [
+            "bedrock-agentcore:AuthorizeAction", "bedrock-agentcore:PartiallyAuthorizeActions",
+            "bedrock-agentcore:GetPolicyEngine"], "Resource": [engine_arn, gw["gatewayArn"]]}]}))
+
+
+_GATEWAY_KEYS = ("description", "protocolConfiguration", "authorizerConfiguration", "kmsKeyArn",
+                 "interceptorConfigurations", "exceptionLevel")
+
+
+def _gateway_logs(gw: dict) -> str:
+    """Journaux applicatifs de la passerelle vers CloudWatch (décisions de Policy) ; renvoie le groupe de journaux."""
+    logs, name = client("logs"), f"{PREFIX}-gateway"
+    group = f"/aws/vendedlogs/bedrock-agentcore/gateway/{name}"
+    try:
+        logs.create_log_group(logGroupName=group, tags={"Project": PREFIX})
+        logs.put_retention_policy(logGroupName=group, retentionInDays=30)
+    except logs.exceptions.ResourceAlreadyExistsException:
+        pass
+    group_arn = f"arn:aws:logs:{REGION}:{account_id()}:log-group:{group}"
+    logs.put_delivery_source(name=f"{name}-logs", resourceArn=gw["gatewayArn"], logType="APPLICATION_LOGS")
+    dest = logs.put_delivery_destination(name=f"{name}-logs-cw",
+                                         deliveryDestinationConfiguration={"destinationResourceArn": group_arn})
+    try:
+        logs.create_delivery(deliverySourceName=f"{name}-logs", deliveryDestinationArn=dest["deliveryDestination"]["arn"])
+    except logs.exceptions.ConflictException:
+        pass
+    save_state(GATEWAY_LOG_GROUP=group)
+    return group
+
+
+def policy_attach(a) -> None:
+    """Attache le moteur à la passerelle : MODE=LOG_ONLY (décisions journalisées) ou ENFORCE (refus appliqués)."""
+    mode = ((a.rest or ["LOG_ONLY"])[0]).upper()
+    if mode not in ("LOG_ONLY", "ENFORCE"):
+        raise SystemExit("MODE=LOG_ONLY ou MODE=ENFORCE")
+    ctl = client("bedrock-agentcore-control")
+    engine = ctl.get_policy_engine(policyEngineId=need("POLICY_ENGINE_ID", "aws-policy-create"))
+    gw = _gateway()
+    _gateway_role_allows_policy(gw, engine["policyEngineArn"])
+    try:
+        group = _gateway_logs(gw)
+        say(f"Journaux de la passerelle : {group}")
+    except Exception as exc:          # la passerelle fonctionne sans ; les décisions restent visibles en métriques
+        say(f"Journaux de la passerelle non activés ({type(exc).__name__}) : décisions en métriques seulement")
+    time.sleep(10)                                               # propagation IAM du nouveau droit
+    params = {k: gw[k] for k in _GATEWAY_KEYS if gw.get(k)}
+    ctl.update_gateway(gatewayIdentifier=gw["gatewayId"], name=gw["name"], roleArn=gw["roleArn"],
+                       protocolType=gw["protocolType"], authorizerType=gw["authorizerType"],
+                       policyEngineConfiguration={"arn": engine["policyEngineArn"], "mode": mode}, **params)
+    status = wait_for(lambda: ctl.get_gateway(gatewayIdentifier=gw["gatewayId"])["status"], what="Passerelle")
+    save_state(POLICY_MODE=mode)
+    say(f"Passerelle {gw['name']} : {status}, moteur {ENGINE} en mode {mode}")
+    say("  LOG_ONLY : tout passe, les refus sont journalisés (« would deny »)" if mode == "LOG_ONLY"
+        else "  ENFORCE : un appel d'outil non autorisé est refusé par la passerelle")
+
+
+def _flatten(d, prefix=""):
+    if isinstance(d, dict):
+        for k, v in d.items():
+            yield from _flatten(v, f"{prefix}{k}.")
+    else:
+        yield prefix.rstrip("."), d
+
+
+def policy_decisions(a) -> None:
+    """Dernières décisions de Policy : journaux de la passerelle, et compteurs du mode LOG_ONLY (métriques)."""
+    limit = int((a.rest or ["10"])[0])
+    state = load_state()
+    group = state.get("GATEWAY_LOG_GROUP")
+    rows = []
+    if group:
+        logs = client("logs")
+        try:
+            events = logs.filter_log_events(logGroupName=group, startTime=int((time.time() - 3 * 3600) * 1000),
+                                            filterPattern="?policy ?Policy ?decision ?Decision ?Authorize")["events"]
+        except logs.exceptions.ResourceNotFoundException:
+            events = []
+        for e in events[-limit:]:
+            try:
+                rec = dict(_flatten(json.loads(e["message"])))
+            except ValueError:
+                rec = {"message": e["message"]}
+            pick = lambda *keys: next((str(v) for k, v in rec.items() if any(x in k.lower() for x in keys) and v not in (None, "")), "")
+            decision = pick("decision", "effect") or ("deny" if "denied" in e["message"].lower() else "")
+            tool = pick("toolname", "tool_name", "action", "tool")
+            mode = pick("mode")
+            rows.append(f"{time.strftime('%H:%M:%S', time.localtime(e['timestamp'] / 1000))}  "
+                        f"{decision.upper() or '?':<6} {tool[:44]:<44} {mode}")
+    say(f"Décisions de Policy (3 dernières heures, {len(rows)}) :")
+    for r in rows:
+        say(f"  {r}")
+    if not rows:
+        say("  aucune décision journalisée pour l'instant (quelques minutes de délai)")
+    eid = state.get("POLICY_ENGINE_ID")
+    if eid:
+        cw = client("cloudwatch")
+        for metric, label in (("LogOnlyMatches", "LOG_ONLY : refus qui auraient été appliqués (would deny)"),
+                              ("LogOnlyDecisionFlips", "LOG_ONLY : décisions inversées par le mode journal")):
+            pts = cw.get_metric_statistics(Namespace="AWS/Bedrock-AgentCore", MetricName=metric,
+                                           Dimensions=[{"Name": "PolicyEngine", "Value": eid}],
+                                           StartTime=time.time() - 3 * 3600, EndTime=time.time(),
+                                           Period=3 * 3600, Statistics=["Sum"])["Datapoints"]
+            say(f"  {label} : {int(sum(p['Sum'] for p in pts))}")
+
+
 # --- Entrée ------------------------------------------------------------------------------------------
 COMMANDS = {
     "users-create": users_create, "token": token, "cognito-info": cognito_info,
     "orchestrator-jwt": orchestrator_jwt, "invoke-raw": invoke_raw, "identity-list": identity_list,
+    "policy-create": policy_create, "policy-attach": policy_attach, "policy-decisions": policy_decisions,
 }
 
 

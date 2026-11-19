@@ -377,3 +377,12 @@ def test_orchestrateur_client_du_jeton_et_propagation(monkeypatch):
         c.post("/invocations", json={"customer_id": "C002", "question": "?"}, headers={"Authorization": f"Bearer {token}"})
     assert seen == {"customer": "C001", "header": token}
     assert agentcore.user_token.get() is None
+
+
+def test_refus_policy_devient_une_etape_de_trace():
+    """Module 5.2 : un appel d'outil refusé par Policy apparaît en « policy deny » dans la trace."""
+    from shopassist_orchestrator.graph import tool_steps
+    r = {"tool_calls": [{"name": "get_order_status", "args": {"customer_id": "C002"}, "policy": "deny"}]}
+    steps = tool_steps("orders", r)
+    assert [s["step"] for s in steps] == ["tool", "policy"]
+    assert steps[1] == {"step": "policy", "agent": "orders", "decision": "deny", "tool": "get_order_status"}

@@ -46,6 +46,8 @@ def trace_line(trace: list[dict]) -> str:
             parts.append(f"tool {s.get('name')}")
         elif step == "decision":
             parts.append(f"décision {s.get('decision', '')}".strip())
+        elif step == "policy":
+            parts.append(f"policy {s.get('decision')} ({s.get('tool')})")
         elif step in ("human_approval", "guardrail", "degraded"):
             parts.append(step)
         elif step.startswith(("memory.", "code_interpreter.", "sandbox.")):

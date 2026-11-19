@@ -34,7 +34,14 @@ async def _call(tool_name: str, args: dict) -> dict:
     output = json.dumps(result, ensure_ascii=False)
     record.update(output=output if len(output) <= 300 else output[:300] + "…",
                   latency_ms=round((time.perf_counter() - started) * 1000))
+    if POLICY_DENIED in output:          # refus d'AgentCore Policy (module 5.2) : visible dans la trace
+        record.update(policy="deny", ok=False)
+        return {"error": "Accès refusé par la politique de sécurité : cette commande n'est pas accessible."}
     return result
+
+
+# Message de la passerelle quand une politique Cedar refuse l'appel d'outil (mode ENFORCE).
+POLICY_DENIED = "AuthorizeActionException"
 
 
 # Passerelle d'outils (module 4.6) : outils préfixés par le nom de leur cible (orders-tools___get_order_status).

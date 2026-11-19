@@ -92,3 +92,20 @@ def test_passerelle_avec_le_jeton_du_client(monkeypatch):
         agentcore.user_token.reset(reset)
     _, http = tools.mcp_client()
     assert http.headers["authorization"] == "Bearer jeton-de-service"
+
+
+def test_refus_policy_dans_la_trace(monkeypatch):
+    """Module 5.2 : un refus de Policy (AuthorizeActionException) est noté dans l'appel d'outil."""
+    import asyncio
+    from orders_agent import tools
+
+    async def denied(name, args):
+        return {"result": "AuthorizeActionException - Tool Execution Denied: Tool call not allowed due to policy"}
+    monkeypatch.setattr(tools, "_call_mcp", denied)
+    calls = tools.tool_calls.set([])
+    try:
+        out = asyncio.run(tools._call("get_order_status", {"customer_id": "C002", "order_id": "CMD-100003"}))
+        record = tools.tool_calls.get()[0]
+    finally:
+        tools.tool_calls.reset(calls)
+    assert record["policy"] == "deny" and "refusé" in out["error"]
