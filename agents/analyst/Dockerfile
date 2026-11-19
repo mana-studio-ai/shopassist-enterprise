@@ -6,8 +6,9 @@ COPY core/domain /src/core/domain
 COPY mcp-servers/orders /src/mcp-servers/orders
 COPY docs/knowledge /src/docs/knowledge
 COPY agents/analyst /src/agents/analyst
-RUN pip install --no-cache-dir  /src/core/domain  /src/agents/analyst
+RUN pip install --no-cache-dir  /src/core/domain  "/src/agents/analyst[observability]"
 ENV PORT=9004 KNOWLEDGE_DIR=/src/docs/knowledge
 EXPOSE 9004
 WORKDIR /src/agents/analyst
-CMD ["python", "-m", "analyst_agent.server"]
+# Module 5.4 : sur AgentCore, AGENT_OBSERVABILITY_ENABLED=true lance l'agent sous ADOT (traces vers CloudWatch).
+CMD ["sh", "-c", "if [ \"$AGENT_OBSERVABILITY_ENABLED\" = true ]; then exec opentelemetry-instrument python -m analyst_agent.server; else exec python -m analyst_agent.server; fi"]

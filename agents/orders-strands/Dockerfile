@@ -6,8 +6,9 @@ COPY core/domain /src/core/domain
 COPY mcp-servers/orders /src/mcp-servers/orders
 COPY docs/knowledge /src/docs/knowledge
 COPY agents/orders-strands /src/agents/orders-strands
-RUN pip install --no-cache-dir  /src/core/domain  /src/agents/orders-strands
+RUN pip install --no-cache-dir  /src/core/domain  "/src/agents/orders-strands[observability]"
 ENV PORT=9001 KNOWLEDGE_DIR=/src/docs/knowledge
 EXPOSE 9001
 WORKDIR /src/agents/orders-strands
-CMD ["python", "-m", "orders_agent.server"]
+# Module 5.4 : sur AgentCore, AGENT_OBSERVABILITY_ENABLED=true lance l'agent sous ADOT (traces vers CloudWatch).
+CMD ["sh", "-c", "if [ \"$AGENT_OBSERVABILITY_ENABLED\" = true ]; then exec opentelemetry-instrument python -m orders_agent.server; else exec python -m orders_agent.server; fi"]

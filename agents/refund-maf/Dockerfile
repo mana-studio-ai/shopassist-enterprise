@@ -6,8 +6,9 @@ COPY core/domain /src/core/domain
 COPY mcp-servers/orders /src/mcp-servers/orders
 COPY docs/knowledge /src/docs/knowledge
 COPY agents/refund-maf /src/agents/refund-maf
-RUN pip install --no-cache-dir --pre /src/core/domain  /src/agents/refund-maf
+RUN pip install --no-cache-dir --pre /src/core/domain  "/src/agents/refund-maf[observability]"
 ENV PORT=9003 KNOWLEDGE_DIR=/src/docs/knowledge
 EXPOSE 9003
 WORKDIR /src/agents/refund-maf
-CMD ["python", "-m", "refund_agent.server"]
+# Module 5.4 : sur AgentCore, AGENT_OBSERVABILITY_ENABLED=true lance l'agent sous ADOT (traces vers CloudWatch).
+CMD ["sh", "-c", "if [ \"$AGENT_OBSERVABILITY_ENABLED\" = true ]; then exec opentelemetry-instrument python -m refund_agent.server; else exec python -m refund_agent.server; fi"]

@@ -7,6 +7,8 @@ dependencies = ["langgraph>=1.2,<2", "a2a-sdk[http-server]==1.3.0", "boto3>=1.40
                 "shopassist-domain"]
 
 [project.optional-dependencies]
+# Module 5.4 : traces OpenTelemetry vers CloudWatch (ADOT), lancées si AGENT_OBSERVABILITY_ENABLED=true
+observability = ["aws-opentelemetry-distro>=0.18.0", "langchain>=1.0,<2"]
 test = ["pytest>=8"]
 
 [tool.uv.sources]
