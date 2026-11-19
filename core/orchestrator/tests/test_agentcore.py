@@ -432,3 +432,38 @@ def test_aws_ask_sans_titres_markdown():
     line = trace_line([{"step": "tool", "name": "get_order_status", "refused_by": "mcp"},
                        {"step": "policy", "decision": "deny", "tool": "orders-tools___get_order_status"}])
     assert line == "tool get_order_status refusé (serveur MCP) → policy deny (orders-tools___get_order_status)"
+
+
+def test_arbre_de_trace_lisible():
+    """Module 5.4 : make aws-traces-last masque les spans techniques et nomme les étapes (A2A, modèle, mémoire)."""
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).parents[3] / "scripts" / "aws"))
+    from manual5 import _Tree, _render
+    orch = {"attributes": {"service.name": "shopassist_default_orchestrator.DEFAULT"}}
+    orders = {"attributes": {"service.name": "shopassist_default_orders.DEFAULT"}}
+    url = "https://bedrock-agentcore.eu-central-1.amazonaws.com/runtimes/arn%3A…%3Aruntime%2Fshopassist_default_orders-AbC123/invocations/"
+    def span(i, parent, name, ms, res=orch, start=0, **attrs):
+        return {"spanId": i, "parentSpanId": parent, "name": name, "durationNano": ms * 10**6,
+                "startTimeUnixNano": start, "resource": res, "attributes": attrs}
+    spans = [span("r", "absent", "POST /invocations", 15168),
+             span("g", "r", "invoke_agent LangGraph", 15160, start=1),
+             span("m1", "g", "Bedrock AgentCore.RetrieveMemoryRecords", 100, start=2),
+             span("m2", "g", "Bedrock AgentCore.RetrieveMemoryRecords", 77, start=3),
+             span("c", "g", "chat eu.amazon.nova-micro-v1:0", 380, start=4,
+                  **{"gen_ai.usage.input_tokens": 412, "gen_ai.usage.output_tokens": 9}),
+             span("l", "g", "Bedrock AgentCore Control.ListAgentRuntimes", 90, start=5),
+             span("a", "g", "a2a.compat.v0_3.jsonrpc_transport.CompatJsonRpcTransport.send_message", 10728, start=6),
+             span("s", "a", "a2a.compat.v0_3.jsonrpc_transport.CompatJsonRpcTransport._send_request", 10720, start=7),
+             span("p", "s", "POST", 10700, start=8, **{"http.url": url}),
+             span("o", "p", "POST /", 10600, res=orders, start=9),
+             span("oc", "o", "chat eu.amazon.nova-2-lite-v1:0", 2100, res=orders, start=10,
+                  **{"gen_ai.usage.input_tokens": 1820, "gen_ai.usage.output_tokens": 210}),
+             span("e", "g", "Bedrock AgentCore.CreateEvent", 86, start=11)]
+    lines = [" ".join(l.split()) for l in _render(_Tree(spans).rows())]
+    assert lines == ["POST /invocations (orchestrator) 15 168 ms",
+                     "├ memory.retrieve 177 ms",
+                     "├ chat nova-micro (routage) entree 412 · sortie 9 380 ms",
+                     "├ A2A → orders 10 728 ms",
+                     "│ └ chat nova-2-lite entree 1 820 · sortie 210 2 100 ms",
+                     "└ memory.store 86 ms"]

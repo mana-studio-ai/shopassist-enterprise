@@ -92,20 +92,20 @@ locals {
   models = { LLM_PROVIDER = "bedrock", BEDROCK_MODEL_MAIN = var.model_main, BEDROCK_MODEL_SMALL = var.model_small }
   guard  = { GUARDRAIL_ID = var.guardrail_id, GUARDRAIL_VERSION = var.guardrail_version }
   common = { CLOUD = "aws", AWS_REGION = local.region, AGENTCORE_TARGET = var.environment }
+  # Module 5.4 : traces OpenTelemetry (ADOT) vers CloudWatch, pour l'orchestrateur et les quatre agents
+  otel = { AGENT_OBSERVABILITY_ENABLED = "true", OTEL_PYTHON_DISTRO = "aws_distro",
+  OTEL_PYTHON_CONFIGURATOR = "aws_configurator", OTEL_EXPORTER_OTLP_PROTOCOL = "http/protobuf" }
   environment = {
     orchestrator = merge(local.common, local.models, local.guard, {
-      AGENTS_CATALOG      = "/src/config/agents.aws.yaml", PRICES_FILE = "/src/config/prices.yaml",
-      AGENTCORE_MEMORY_ID = aws_bedrockagentcore_memory.this.id,
-      # Module 5.4 : traces OpenTelemetry (ADOT) vers CloudWatch
-      AGENT_OBSERVABILITY_ENABLED = "true", OTEL_PYTHON_DISTRO = "aws_distro",
-    OTEL_PYTHON_CONFIGURATOR = "aws_configurator", OTEL_EXPORTER_OTLP_PROTOCOL = "http/protobuf" })
+      AGENTS_CATALOG = "/src/config/agents.aws.yaml", PRICES_FILE = "/src/config/prices.yaml",
+    AGENTCORE_MEMORY_ID = aws_bedrockagentcore_memory.this.id }, local.otel)
     orders = merge(local.common, local.models, local.guard, {
       STRICT_IDENTITY = "true", TOOLS_GATEWAY_URL = "agentcore-gateway://${aws_bedrockagentcore_gateway.tools.name}",
-    GATEWAY_CLIENT_SECRET_NAME = var.agents_secret_name })
+    GATEWAY_CLIENT_SECRET_NAME = var.agents_secret_name }, local.otel)
     knowledge = merge(local.common, local.models, local.guard, {
-    KNOWLEDGE_BACKEND = "bedrock-kb", KNOWLEDGE_BASE_ID = var.knowledge_base_id })
-    refund     = merge(local.common, local.models, local.guard, { STRICT_IDENTITY = "true", TOOLS_GATEWAY_URL = "agentcore://mcp_orders" })
-    analyst    = merge(local.common, local.models, { CODE_INTERPRETER_ID = aws_bedrockagentcore_code_interpreter.analyst.code_interpreter_id })
+    KNOWLEDGE_BACKEND = "bedrock-kb", KNOWLEDGE_BASE_ID = var.knowledge_base_id }, local.otel)
+    refund     = merge(local.common, local.models, local.guard, { STRICT_IDENTITY = "true", TOOLS_GATEWAY_URL = "agentcore://mcp_orders" }, local.otel)
+    analyst    = merge(local.common, local.models, { CODE_INTERPRETER_ID = aws_bedrockagentcore_code_interpreter.analyst.code_interpreter_id }, local.otel)
     mcp_orders = merge(local.common, { STRICT_IDENTITY = "true", MCP_ALLOWED_HOSTS = "*" })
   }
 

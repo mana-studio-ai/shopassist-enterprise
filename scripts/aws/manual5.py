@@ -646,44 +646,190 @@ def _span_tokens(attrs: dict) -> tuple[int | None, int | None]:
             first("gen_ai.usage.output_tokens", "gen_ai.usage.completion_tokens", "llm.token_count.completion"))
 
 
-def traces_last(_a) -> None:
-    """Dernière trace de l'orchestrateur, en arbre : spans, durées et tokens (entree/sortie)."""
-    groups = ["aws/spans", _orchestrator_group()]
-    last = _insights(groups, "fields @timestamp, traceId | filter ispresent(traceId) and ispresent(spanId) "
-                             "and @message like /orchestrator/ | sort @timestamp desc | limit 1")
-    if not last:
-        say("Aucune trace de l'orchestrateur sur les 6 dernières heures (Transaction Search active ? délai ~10 min)")
-        return
-    trace_id = last[0]["traceId"]
-    rows = _insights(groups, f'fields @message | filter traceId = "{trace_id}" | limit 500')
-    spans = {}
-    for row in rows:
+def _runtime_groups() -> list[str]:
+    """Groupes de journaux des runtimes actuels (où AgentCore range les spans de chaque agent) et aws/spans."""
+    groups = ["aws/spans"]
+    for rt in ("orchestrator", "orders", "knowledge", "refund", "analyst", "mcp_orders"):
         try:
-            s = json.loads(row["@message"])
-        except (ValueError, KeyError):
-            continue
-        spans[s.get("spanId")] = s
-    children: dict[str | None, list[dict]] = {}
-    for s in spans.values():
-        parent = s.get("parentSpanId") if s.get("parentSpanId") in spans else None
-        children.setdefault(parent, []).append(s)
-    say(f"Trace {trace_id[:8]}… : {len(spans)} spans")
-    lines: list[str] = []
+            groups.append(f"/aws/bedrock-agentcore/runtimes/{agentcore._resolve_arn(rt).rsplit('/', 1)[-1]}-DEFAULT")
+        except Exception:
+            pass
+    return groups
 
-    def walk(parent, depth):
-        for s in sorted(children.get(parent, []), key=lambda x: int(x.get("startTimeUnixNano") or 0)):
-            ms = int(s.get("durationNano") or 0) / 1e6
-            entree, sortie = _span_tokens(s.get("attributes") or {})
-            tok = f"  entree {entree} / sortie {sortie}" if entree is not None or sortie is not None else ""
-            status = " ✗" if (s.get("status") or {}).get("code") == "ERROR" else ""
-            lines.append(f"{'  ' * depth}{'└ ' if depth else ''}{s.get('name', '?')[:48]}  {ms:,.0f} ms{tok}{status}"
-                         .replace(",", " "))
-            walk(s.get("spanId"), depth + 1)
-    walk(None, 0)
-    for line in lines[:17]:
-        say(f"  {line}")
-    if len(lines) > 17:
-        say(f"  … {len(lines) - 17} span(s) de plus")
+
+_RUNTIME = re.compile(r"runtime(?:%2F|/)[a-z]+_[a-z0-9]+_([a-z_]+)-")
+_SHORT_MODEL = re.compile(r"(?:eu|us|global)\.amazon\.(nova-[a-z0-9-]+?)(?:-v\d.*)?$")
+
+
+def _service(span: dict) -> str:
+    name = (span.get("resource") or {}).get("attributes", {}).get("service.name", "")
+    m = re.match(r"[a-z]+_[a-z0-9]+_([a-z_]+)\.", name)
+    return m.group(1) if m else name
+
+
+def _url(span: dict) -> str:
+    a = span.get("attributes") or {}
+    return str(a.get("url.full") or a.get("http.url") or "")
+
+
+class _Tree:
+    """Arbre lisible d'une trace : spans techniques masqués, noms parlants, appels mémoire regroupés."""
+
+    HIDDEN = ("_send_request", "_check_jsonrpc_response", "ListAgentRuntimes", "botocore.credentials")
+
+    def __init__(self, spans: list[dict]):
+        self.spans = {s["spanId"]: s for s in spans}
+        self.children: dict[str | None, list[dict]] = {}
+        for s in spans:
+            parent = s.get("parentSpanId") if s.get("parentSpanId") in self.spans else None
+            self.children.setdefault(parent, []).append(s)
+        for v in self.children.values():
+            v.sort(key=lambda x: int(x.get("startTimeUnixNano") or 0))
+
+    def descendants(self, span: dict):
+        for c in self.children.get(span["spanId"], []):
+            yield c
+            yield from self.descendants(c)
+
+    def label(self, span: dict) -> str | None:
+        """Nom affiché, ou None pour masquer le span (ses enfants remontent d'un niveau)."""
+        name, svc = span.get("name", ""), _service(span)
+        if any(h in name for h in self.HIDDEN) or name.startswith("invoke_agent LangGraph"):
+            return None
+        if name.startswith("chat "):
+            model = _SHORT_MODEL.search(name.split(" ", 1)[1])
+            short = model.group(1) if model else name[5:]
+            return f"chat {short}" + (" (routage)" if svc == "orchestrator" and "micro" in short else "")
+        if "send_message" in name:
+            target = next((m.group(1) for d in self.descendants(span) if (m := _RUNTIME.search(_url(d)))), "?")
+            return f"A2A → {target}"
+        if name in ("GET", "POST") and "agent-card" in _url(span):
+            m = _RUNTIME.search(_url(span))
+            return f"GET agent-card ({m.group(1) if m else '?'})"
+        if name == "POST" and "gateway" in _url(span):
+            return "passerelle (MCP)"
+        if name.endswith("RetrieveMemoryRecords"):
+            return "memory.retrieve"
+        if name.endswith("CreateEvent"):
+            return "memory.store"
+        parent = self.spans.get(span.get("parentSpanId"))
+        if parent is not None and _service(parent) != svc:
+            return None                       # entrée HTTP de l'agent appelé : ses étapes remontent sous « A2A → … »
+        if name == "POST /invocations":
+            return f"{name} ({svc})" if svc else name
+        if name in ("GET", "POST"):
+            return None                       # requête HTTP interne (déjà portée par son parent A2A)
+        return name[:44]
+
+    def rows(self, span: dict | None = None, depth: int = 0) -> list[tuple[int, str, dict]]:
+        out: list[tuple[int, str, dict]] = []
+        kids = self.children.get(span["spanId"] if span else None, [])
+        for c in kids:
+            lab = self.label(c)
+            if lab is None:
+                out += self.rows(c, depth)
+                continue
+            if out and out[-1][1] == lab and out[-1][0] == depth and lab == "memory.retrieve":
+                prev = out[-1][2]          # appels mémoire successifs : une seule ligne, durées cumulées
+                merged = {**prev, "durationNano": int(prev.get("durationNano") or 0) + int(c.get("durationNano") or 0)}
+                out[-1] = (depth, lab, merged)
+                continue
+            out.append((depth, lab, c))
+            out += self.rows(c, depth + 1)
+        return out
+
+
+def _is_last(rows: list[tuple[int, str, dict]], i: int) -> bool:
+    """Dernier enfant de son parent : aucune ligne de même niveau avant de remonter d'un niveau."""
+    depth = rows[i][0]
+    for d, _, _ in rows[i + 1:]:
+        if d < depth:
+            return True
+        if d == depth:
+            return False
+    return True
+
+
+def _render(rows: list[tuple[int, str, dict]]) -> list[str]:
+    lines = []
+    for i, (depth, lab, s) in enumerate(rows):
+        branch = ("└ " if _is_last(rows, i) else "├ ") if depth else ""
+        prefix = "│  " * max(depth - 1, 0) + branch
+        entree, sortie = _span_tokens(s.get("attributes") or {})
+        tok = f"entree {entree:,} · sortie {sortie:,}".replace(",", " ") if entree is not None else ""
+        ms = f"{int(s.get('durationNano') or 0) / 1e6:,.0f} ms".replace(",", " ")
+        lines.append(f"{(prefix + lab)[:46]:<46} {tok:<26} {ms:>10}")
+    return lines
+
+
+def _agent_spans(spans: list[dict]) -> list[dict]:
+    """Spans de l'agent appelé en A2A, quand ils ne sont pas dans la même trace (contexte non propagé par AgentCore) :
+    on prend, dans le groupe du runtime appelé, la trace qui démarre pendant l'appel, rattachée sous l'appel A2A."""
+    tree, extra = _Tree(spans), []
+    for s in spans:
+        if "send_message" not in s.get("name", ""):
+            continue
+        if any(_service(d) not in ("orchestrator", "") for d in tree.descendants(s)):
+            continue                                            # contexte propagé : spans déjà dans la trace
+        target = next((m.group(1) for d in tree.descendants(s) if (m := _RUNTIME.search(_url(d)))), None)
+        if not target:
+            continue
+        try:
+            group = f"/aws/bedrock-agentcore/runtimes/{agentcore._resolve_arn(target).rsplit('/', 1)[-1]}-DEFAULT"
+        except Exception:
+            continue
+        start, end = int(s["startTimeUnixNano"]), int(s["startTimeUnixNano"]) + int(s.get("durationNano") or 0)
+        rows = _insights([group], "fields @message | filter ispresent(durationNano) and ispresent(traceId) "
+                                  f"and startTimeUnixNano >= {start} and startTimeUnixNano <= {end} | limit 300")
+        found = [json.loads(r["@message"]) for r in rows if r.get("@message", "").startswith("{")]
+        ids = {x["spanId"] for x in found}
+        roots = [x for x in found if x.get("parentSpanId") not in ids]
+        if not roots:
+            continue
+        root = min(roots, key=lambda x: int(x["startTimeUnixNano"]))
+        keep = [x for x in found if x["traceId"] == root["traceId"]]
+        for x in keep:
+            if x["spanId"] == root["spanId"]:
+                x["parentSpanId"] = s["spanId"]                 # rattachement sous l'appel A2A
+        extra += keep
+    return extra
+
+
+def traces_last(a) -> None:
+    """Dernière trace de l'orchestrateur (ou les questions d'une session : SESSION=demo-obs), en arbre lisible."""
+    groups = _runtime_groups()
+    orch = _orchestrator_group()
+    session = a.rest[0] if a.rest else ""
+    if session:
+        sid = session if session.startswith("shopassist-") else agentcore.session_id(session)
+        found = _insights([orch], f'fields traceId, @timestamp | filter ispresent(durationNano) and attributes.session.id = "{sid}" '
+                                  '| stats min(@timestamp) as debut by traceId | sort debut desc | limit 2')
+        trace_ids = [r["traceId"] for r in reversed(found)]
+    else:
+        found = _insights([orch], 'fields traceId | filter name = "POST /invocations" | sort @timestamp desc | limit 1')
+        trace_ids = [r["traceId"] for r in found][:1]
+    if not trace_ids:
+        say("Aucune trace trouvée (6 dernières heures). Délai d'indexation : quelques minutes.")
+        return
+    for tid in trace_ids:
+        rows = _insights(groups, f'fields @message | filter traceId = "{tid}" and ispresent(durationNano) | limit 500')
+        spans = []
+        for r in rows:
+            try:
+                spans.append(json.loads(r["@message"]))
+            except (ValueError, KeyError):
+                pass
+        spans += _agent_spans(spans)
+        tree = _Tree(spans)
+        root = next((s for s in spans if s.get("name") == "POST /invocations" and _service(s) == "orchestrator"), None)
+        total = int(root.get("durationNano") or 0) / 1e9 if root else 0
+        head = f"Session {session} · " if session else ""
+        say(f"{head}trace {tid[:8]}… · {total:.1f} s".replace(".", ","))
+        lines = _render(tree.rows())
+        for line in lines[:9]:
+            say(line)
+        if len(lines) > 9:
+            say(f"… {len(lines) - 9} span(s) de plus")
 
 
 # --- 5.5 Évaluations ----------------------------------------------------------------------------------

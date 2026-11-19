@@ -109,8 +109,8 @@ aws-iam-show:         ## 5.3 Droits du rôle d'exécution d'un runtime, en résu
 aws-transaction-search: ## 5.4 Active Transaction Search (une fois par compte, relançable)
 	$(MANUAL5) transaction-search
 
-aws-traces-last:      ## 5.4 Dernière trace de l'orchestrateur en arbre (spans, durées, tokens entree/sortie)
-	$(MANUAL5) traces-last
+aws-traces-last:      ## 5.4 Dernière trace de l'orchestrateur en arbre (spans, durées, tokens) ; SESSION=demo-obs pour une session
+	$(MANUAL5) traces-last $(SESSION)
 
 SAMPLING ?= 20
 aws-eval-online-create: ## 5.5 Évaluation en ligne de l'orchestrateur (20 % ; Helpfulness, Correctness, ToolSelectionAccuracy, Harmfulness)
