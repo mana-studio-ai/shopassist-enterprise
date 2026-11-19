@@ -276,54 +276,102 @@ def _show_cedar(statement: str, gateway_arn: str) -> None:
         say(f"    {line}")
 
 
+def _statement(definition: dict) -> str:
+    """Texte Cedar d'une définition : l'API renvoie « policy » pour une proposition générée, « cedar » sinon."""
+    return (definition.get("cedar") or definition.get("policy") or {}).get("statement", "")
+
+
 def _generate(ctl, eid: str, gateway_arn: str) -> dict | None:
-    """Traduction de NATURAL en Cedar par AgentCore ; None si la génération échoue ou n'est pas valide."""
+    """Traduction de NATURAL en Cedar par AgentCore, affichée avec son verdict de validation (toujours relire)."""
     gen = ctl.start_policy_generation(policyEngineId=eid, name=f"gen_{int(time.time())}",
                                       resource={"arn": gateway_arn}, content={"rawText": NATURAL})
     gid = gen["policyGenerationId"]
     status = wait_for(lambda: ctl.get_policy_generation(policyEngineId=eid, policyGenerationId=gid)["status"],
                       ready=("GENERATED",), failed=("GENERATE_FAILED",), timeout=300, what="Génération Cedar")
     assets = ctl.list_policy_generation_assets(policyEngineId=eid, policyGenerationId=gid).get("policyGenerationAssets", [])
-    valid = [a for a in assets if all(f.get("type") == "VALID" for f in a.get("findings", []))
-             and a.get("definition", {}).get("cedar", {}).get("statement")]
-    say(f"Génération en langage naturel : {status}, {len(assets)} proposition(s), {len(valid)} valide(s)")
-    return {"generation": gid, **valid[0]} if valid else None
+    say(f"Génération en langage naturel : {status}, {len(assets)} proposition(s)")
+    if not assets:
+        return None
+    asset = assets[0]
+    statement = _statement(asset.get("definition", {}))
+    say("  Cedar généré par AgentCore (à relire avant de l'appliquer) :")
+    _show_cedar(statement, gateway_arn)
+    findings = asset.get("findings") or []
+    problems = [f for f in findings if f.get("type") != "VALID"]
+    verdict = "valide" if statement and not problems else "NON valide"
+    detail = " ; ".join(f"{f.get('type')} {f.get('description') or ''}".strip() for f in problems)
+    say(f"  Validation : {verdict}" + (f" ({detail[:150]})" if detail else " (aucun constat)"))
+    return {"generation": gid, "statement": statement, **asset} if verdict == "valide" else None
 
 
-def _create(ctl, eid: str, name: str, definition: dict, known: dict) -> str:
-    if name in known:
-        return "existe déjà"
+def _compare(generated: str) -> str:
+    """Écart entre le Cedar généré et celui du dépôt, en une phrase (moment « toujours relire le Cedar »)."""
+    repo = (CEDAR / "client_get_order_status.cedar").read_text()
+    norm = lambda t: " ".join(t.replace("(", " ( ").replace(")", " ) ").split())
+    gaps = []
+    if "principal is AgentCore::OAuthUser" in repo and "principal is AgentCore::OAuthUser" not in generated:
+        gaps.append("le dépôt limite en plus le principal aux utilisateurs OAuth (principal is AgentCore::OAuthUser)")
+    if 'context.input.customer_id == principal.getTag("customer_id")' not in norm(generated).replace(" ( ", "(").replace(" ) ", ")"):
+        gaps.append("condition sur customer_id différente")
+    return "mêmes action, ressource et condition" + (" ; " + " ; ".join(gaps) if gaps else "")
+
+
+def _create(ctl, eid: str, name: str, definition: dict, known: dict) -> tuple[str, bool]:
+    """Crée la politique si elle manque (ou la recrée si sa création a échoué) ; renvoie (état, succès)."""
+    current = known.get(name)
+    if current:
+        status = ctl.get_policy(policyEngineId=eid, policyId=current["policyId"])["status"]
+        if status != "CREATE_FAILED":
+            return "existe déjà", True
+        ctl.delete_policy(policyEngineId=eid, policyId=current["policyId"])
+        wait_until_gone = time.time() + 120
+        while name in _policies(ctl, eid) and time.time() < wait_until_gone:
+            time.sleep(5)
     p = ctl.create_policy(policyEngineId=eid, name=name, definition=definition, validationMode="FAIL_ON_ANY_FINDINGS",
                           description="Politique ShopAssist (module 5.2)")
-    status = wait_for(lambda: ctl.get_policy(policyEngineId=eid, policyId=p["policyId"])["status"],
-                      ready=("ACTIVE",), what=f"Politique {name}")
-    return status.lower()
+    while True:
+        got = ctl.get_policy(policyEngineId=eid, policyId=p["policyId"])
+        if got["status"] == "ACTIVE":
+            return "active", True
+        if got["status"].endswith("FAILED"):
+            return f"échec : {'; '.join(got.get('statusReasons') or [])[:160]}", False
+        time.sleep(5)
 
 
 def policy_create(_a) -> None:
-    """Moteur shopassist_policies, politique get_order_status générée en langage naturel, et les autres outils."""
+    """Moteur shopassist_policies, politique get_order_status générée en langage naturel, et les autres outils.
+
+    Relançable : les politiques actives sont gardées, celles en échec de création sont recréées.
+    """
     ctl = client("bedrock-agentcore-control")
     gateway_arn = _gateway()["gatewayArn"]
     eid = _engine(ctl)["policyEngineId"]
     say(f"Moteur de politiques {ENGINE} : ACTIVE (refus par défaut : un outil sans politique est bloqué)")
     known = _policies(ctl, eid)
     say(f"Demande : « {NATURAL} »")
-    generated = None if "client_get_order_status" in known else _generate(ctl, eid, gateway_arn)
+    generated = _generate(ctl, eid, gateway_arn)
     if generated:
-        say("  Cedar généré par AgentCore :")
-        _show_cedar(generated["definition"]["cedar"]["statement"], gateway_arn)
+        say(f"  Comparé au dépôt : {_compare(generated['statement'])}")
         definition = {"policyGeneration": {"policyGenerationId": generated["generation"],
                                            "policyGenerationAssetId": generated["policyGenerationAssetId"]}}
-        say(f"  client_get_order_status : {_create(ctl, eid, 'client_get_order_status', definition, known)}")
+        source = "générée"
     else:
-        if "client_get_order_status" not in known:
-            say("  Génération non retenue : Cedar fourni dans le dépôt (agentcore/policies/cedar) :")
-            _show_cedar((CEDAR / "client_get_order_status.cedar").read_text(), "{{GATEWAY_ARN}}")
+        statement = (CEDAR / "client_get_order_status.cedar").read_text().replace("{{GATEWAY_ARN}}", gateway_arn)
+        definition = {"cedar": {"statement": statement}}
+        source = "Cedar du dépôt"
+    ok = True
+    state, done = _create(ctl, eid, "client_get_order_status", definition, known)
+    ok &= done
+    say(f"  {'client_get_order_status':<32} {state}" + ("" if state == "existe déjà" else f" ({source})"))
     for path in sorted(CEDAR.glob("*.cedar")):
-        if path.stem == "client_get_order_status" and (generated or path.stem in known):
+        if path.stem == "client_get_order_status":
             continue
         statement = path.read_text().replace("{{GATEWAY_ARN}}", gateway_arn)
-        say(f"  {path.stem:<32} {_create(ctl, eid, path.stem, {'cedar': {'statement': statement}}, known)}")
+        state, done = _create(ctl, eid, path.stem, {"cedar": {"statement": statement}}, known)
+        ok &= done
+        say(f"  {path.stem:<32} {state}")
+    if not ok:
+        raise SystemExit("Une politique n'a pas pu être créée : corriger son Cedar puis relancer make aws-policy-create")
     say("Prochaine étape : make aws-policy-attach MODE=LOG_ONLY")
 
 
