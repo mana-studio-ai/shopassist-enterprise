@@ -8,6 +8,7 @@ dist/
 *.tfstate*
 .terraform/
 *.tfplan
+tfplan
 backend-*.hcl
 !backend-*.hcl.example
 config/agents.dev.yaml
