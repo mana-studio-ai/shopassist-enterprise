@@ -224,6 +224,10 @@ aws-tf-console:       ## 5.6 Construit la Console et l'envoie dans le bucket Ter
 aws-kb-sync:          ## 5.6 Ingestion des documents dans la base de connaissances
 	$(MANUAL5) kb-sync
 
+SINCE ?= 2026-11-18
+aws-costs:            ## 5.7 Coût par service depuis SINCE (Cost Explorer), filtre Project=shopassist
+	$(MANUAL5) costs $(SINCE)
+
 aws-destroy-manual:   ## 5.6 Détruit la version manuelle AWS (modules 4 et 5) ; DRY_RUN=1 pour le plan seul
 	@DRY_RUN="$(DRY_RUN)" $(PY) scripts/aws/destroy_manual.py
 
