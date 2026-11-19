@@ -31,16 +31,36 @@ def authenticated_customer(request: Request, body: dict) -> tuple[str | None, st
     return token, claim or body.get("customer_id")
 
 
+def session_context(request: Request):
+    """Module 5.4 : identifiant de session AgentCore -> attribut session.id des spans (baggage OpenTelemetry).
+
+    Les évaluations regroupent les spans par session.id. Sans ADOT (local, tests), rien n'est fait.
+    """
+    sid = request.headers.get(agentcore.SESSION_HEADER)
+    if not sid:
+        return None
+    try:
+        from opentelemetry import baggage, context, trace
+    except ImportError:
+        return None
+    trace.get_current_span().set_attribute("session.id", sid)
+    return context.attach(baggage.set_baggage("session.id", sid))
+
+
 async def invocations(request: Request) -> JSONResponse:
     body = await request.json()
     token, customer = authenticated_customer(request, body)
     if customer:
         body["customer_id"] = customer
     reset = agentcore.user_token.set(token)
+    otel = session_context(request)
     try:
         return await _invoke(body)
     finally:
         agentcore.user_token.reset(reset)
+        if otel is not None:
+            from opentelemetry import context
+            context.detach(otel)
 
 
 async def _invoke(body: dict) -> JSONResponse:

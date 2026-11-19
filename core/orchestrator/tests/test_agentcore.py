@@ -386,3 +386,20 @@ def test_refus_policy_devient_une_etape_de_trace():
     steps = tool_steps("orders", r)
     assert [s["step"] for s in steps] == ["tool", "policy"]
     assert steps[1] == {"step": "policy", "agent": "orders", "decision": "deny", "tool": "get_order_status"}
+
+
+def test_session_agentcore_dans_le_baggage_opentelemetry():
+    """Module 5.4 : l'identifiant de session AgentCore devient session.id (baggage), pour les évaluations."""
+    import pytest
+    otel = pytest.importorskip("opentelemetry.baggage")
+    from opentelemetry import context
+    from starlette.requests import Request
+    from shopassist_orchestrator.server import session_context
+    sid = agentcore.session_id("t-test")
+    req = Request({"type": "http", "headers": [(agentcore.SESSION_HEADER.lower().encode(), sid.encode())]})
+    token = session_context(req)
+    try:
+        assert otel.get_baggage("session.id") == sid
+    finally:
+        context.detach(token)
+    assert session_context(Request({"type": "http", "headers": []})) is None
