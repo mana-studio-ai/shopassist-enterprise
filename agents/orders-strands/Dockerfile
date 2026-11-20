@@ -7,7 +7,7 @@ COPY core/domain /src/core/domain
 COPY mcp-servers/orders /src/mcp-servers/orders
 COPY docs/knowledge /src/docs/knowledge
 COPY agents/orders-strands /src/agents/orders-strands
-RUN pip install --no-cache-dir  /src/core/domain  "/src/agents/orders-strands[observability]"
+RUN pip install --no-cache-dir  /src/core/domain /src/mcp-servers/orders "/src/agents/orders-strands[observability]"
 ENV PORT=9001 KNOWLEDGE_DIR=/src/docs/knowledge
 EXPOSE 9001
 WORKDIR /src/agents/orders-strands

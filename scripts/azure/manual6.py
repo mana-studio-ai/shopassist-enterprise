@@ -406,11 +406,96 @@ def kb_ask(a) -> None:
         say(f"  [{i}] {e['title']} ({e['source'] or '?'}{score})")
 
 
+# --- 6.4 Hosted agents (azd) -------------------------------------------------------------------------
+PROJECT = os.getenv("AZURE_AI_PROJECT", "shopassist-dev")
+AGENTS_DIR = os.path.join(os.path.dirname(__file__), "..", "..", "infra", "azure-agents")
+AGENT_NAMES = ["orchestrator", "orders", "knowledge", "refund", "analyst"]
+
+
+def project_endpoint() -> str:
+    return f"https://{ACCOUNT}.services.ai.azure.com/api/projects/{PROJECT}"
+
+
+def project_call(method: str, path: str, body: dict | None = None, ok404: bool = False):
+    import httpx
+    token = az("account", "get-access-token", "--resource", "https://ai.azure.com", "--query", "accessToken")
+    sep = "&" if "?" in path else "?"
+    r = httpx.request(method, f"{project_endpoint()}{path}{sep}api-version=v1", json=body, timeout=60,
+                      headers={"Authorization": f"Bearer {token}"})
+    if ok404 and r.status_code == 404:
+        return None
+    if r.status_code >= 400:
+        raise SystemExit(f"Foundry {r.status_code} : {mask(r.text[:300])}")
+    return r.json() if r.content else {}
+
+
+def agents_env(_a) -> None:
+    """Environnement azd `shopassist-dev` relié au projet Foundry existant (rien n'est créé sur Azure)."""
+    def azd(*args: str) -> None:
+        subprocess.run(["azd", *args], cwd=AGENTS_DIR, check=True, capture_output=True, text=True)
+    sub = az("account", "show", "--query", "id")
+    if not os.path.isdir(os.path.join(AGENTS_DIR, ".azure", "shopassist-dev")):
+        azd("env", "new", "shopassist-dev", "--subscription", sub, "--location", "swedencentral", "--no-prompt")
+    azd("env", "select", "shopassist-dev")
+    project_id = (f"/subscriptions/{sub}/resourceGroups/{RG}/providers/Microsoft.CognitiveServices/accounts/"
+                  f"{ACCOUNT}/projects/{PROJECT}")
+    values = {"FOUNDRY_PROJECT_ENDPOINT": project_endpoint(), "AZURE_AI_PROJECT_ID": project_id,
+              "AZURE_RESOURCE_GROUP": RG, "SEARCH_ENDPOINT": f"https://{search_name()}.search.windows.net"}
+    for key, value in values.items():
+        azd("env", "set", key, value)
+    subprocess.run(["azd", "config", "set", "auth.useAzCliAuth", "true"], check=True, capture_output=True)
+    say("Environnement azd shopassist-dev (infra/azure-agents/.azure, non versionné) :")
+    say(f"  projet Foundry   {PROJECT} ({ACCOUNT})")
+    say(f"  base Foundry IQ  {values['SEARCH_ENDPOINT'].split('//')[1]}")
+    say("  authentification session az login (auth.useAzCliAuth)")
+    say("Suite : cd infra/azure-agents && azd up")
+
+
+def _find(obj, *names):
+    """Première valeur d'une des clés `names`, cherchée en profondeur (réponse de l'API agents encore évolutive)."""
+    if isinstance(obj, dict):
+        for n in names:
+            if obj.get(n) not in (None, "", [], {}):
+                return obj[n]
+        for v in obj.values():
+            if (found := _find(v, *names)) is not None:
+                return found
+    elif isinstance(obj, list):
+        for v in obj:
+            if (found := _find(v, *names)) is not None:
+                return found
+    return None
+
+
+def agent_row(agent: dict) -> list[str]:
+    protocols = _find(agent, "protocols", "protocol_versions") or []
+    names = sorted({p.get("protocol", "?") if isinstance(p, dict) else str(p) for p in protocols})
+    principal = _find(agent, "principal_id", "principalId", "object_id", "objectId", "agent_identity_id")
+    identity = (str(principal)[:4] + "…") if principal else "—"
+    version = _find(agent, "version")
+    status = _find(agent, "status", "state") or "?"
+    return [agent.get("name", "?"), str(_find(agent, "kind") or "?"), str(version or "?"), ", ".join(names) or "?",
+            str(status).lower(), identity]
+
+
+def agents(_a) -> None:
+    data = (project_call("get", "/agents") or {}).get("data", [])
+    if not data:
+        say("Aucun agent dans le projet : cd infra/azure-agents && azd up")
+        return
+    rows = [agent_row(a) for a in sorted(data, key=lambda a: AGENT_NAMES.index(a["name"])
+                                         if a.get("name") in AGENT_NAMES else 99)]
+    say(f"Projet Foundry {PROJECT} : {len(rows)} agents")
+    for line in table(rows, ["Agent", "Type", "Version", "Protocole", "État", "Identité Entra"]):
+        say(line)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="cmd", required=True)
     for name, fn in {"deployments": deployments, "deploy-models": deploy_models, "guardrail": guardrail,
-                     "kb-upload": kb_upload, "kb-create": kb_create}.items():
+                     "kb-upload": kb_upload, "kb-create": kb_create, "agents-env": agents_env,
+                     "agents": agents}.items():
         sub.add_parser(name).set_defaults(fn=fn)
     p = sub.add_parser("guardrail-test")
     p.add_argument("--deployment", default="chat-main-eu")

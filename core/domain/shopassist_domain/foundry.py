@@ -80,3 +80,20 @@ def chat(messages: list[dict], kind: str = "main", max_tokens: int = 800, timeou
     usage = body.get("usage") or {}
     return {"text": (body["choices"][0]["message"].get("content") or "").strip(), "model": model,
             "usage": {"inputTokens": usage.get("prompt_tokens", 0), "outputTokens": usage.get("completion_tokens", 0)}}
+
+
+def start_embedded_mcp() -> bool:
+    """Module 6.4 : serveur MCP Commandes lancé dans le conteneur de l'agent (127.0.0.1:8100, non exposé).
+
+    Activé par EMBEDDED_MCP=true, tant que le serveur MCP n'est pas déployé sur Container Apps derrière la toolbox
+    (module 6.5). L'agent l'appelle à son adresse par défaut (TOOLS_GATEWAY_URL non défini)."""
+    if os.getenv("EMBEDDED_MCP", "false").lower() != "true":
+        return False
+    import threading
+
+    import uvicorn
+    from orders_mcp.server import app
+
+    server = uvicorn.Server(uvicorn.Config(app(), host="127.0.0.1", port=8100, log_level="warning"))
+    threading.Thread(target=server.run, daemon=True, name="mcp-commandes").start()
+    return True

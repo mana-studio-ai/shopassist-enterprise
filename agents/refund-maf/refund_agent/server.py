@@ -81,4 +81,6 @@ def app(port: int | None = None):
 
 if __name__ == "__main__":
     import uvicorn
+    from shopassist_domain.foundry import start_embedded_mcp
+    start_embedded_mcp()      # Foundry, module 6.4 : serveur MCP Commandes dans le conteneur (EMBEDDED_MCP=true)
     uvicorn.run(app(), host="0.0.0.0", port=int(os.getenv("PORT", "9003")))

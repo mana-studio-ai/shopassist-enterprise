@@ -256,6 +256,12 @@ azure-kb-create:      ## 6.3 Foundry IQ : source de connaissances + base shopass
 azure-kb-ask:         ## 6.3 Question à la base : make azure-kb-ask Q="…" (réponse, citations, activité)
 	$(MANUAL6) kb-ask "$(Q)"
 
+azure-agents-env:     ## 6.4 Environnement azd relié au projet Foundry existant (avant : cd infra/azure-agents && azd up)
+	$(MANUAL6) agents-env
+
+azure-agents:         ## 6.4 Hosted agents du projet : type, version, protocole, état, identité Entra (masquée)
+	$(MANUAL6) agents
+
 azure-mcp-deploy:     ## Serveur MCP Commandes sur Container Apps (ingress interne)
 	az containerapp up -n orders-mcp -g $(AZURE_RG) -l $(AZURE_LOCATION) --source mcp-servers/orders --ingress internal --target-port 8100 \
 	  --env-vars STRICT_IDENTITY=true
