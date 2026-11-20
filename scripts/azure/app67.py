@@ -20,7 +20,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 import manual6  # noqa: E402
 from manual6 import ACCOUNT, PROJECT, RG, az, mask, say  # noqa: E402
-from tools65 import ENV_NAME, LOCATION, ensure_env, image_tag, registry  # noqa: E402
+from tools65 import ENV_NAME, LOCATION, acr_build, ensure_env, image_tag, registry  # noqa: E402
 
 ROOT = Path(__file__).parents[2]
 API_APP = "shopassist-api"
@@ -42,13 +42,10 @@ def api_fqdn(check: bool = True) -> str | None:
 
 
 def push_api(_a) -> None:
-    acr, _server = registry()
+    acr, server = registry()
     tag = image_tag()
     say(f"Image {API_IMAGE}:{tag} construite dans le registre (ACR Tasks)…")
-    res = subprocess.run(["az", "acr", "build", "-r", acr, "-t", f"{API_IMAGE}:{tag}", "-f", "api/Dockerfile", ".",
-                          "--no-logs", "-o", "none"], cwd=ROOT, capture_output=True, text=True)
-    if res.returncode:
-        raise SystemExit(mask((res.stderr.strip().splitlines() or ["échec de la construction"])[-1]))
+    acr_build(acr, server, f"{API_IMAGE}:{tag}", "api/Dockerfile")
     say(f"+ Image {API_IMAGE}:{tag}")
 
 
