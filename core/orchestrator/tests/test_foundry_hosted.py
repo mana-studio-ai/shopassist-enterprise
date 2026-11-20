@@ -131,3 +131,43 @@ def test_toolbox_nom_des_outils_et_controle_du_client():
     assert foundry.caller_check({"customer_id": "C002"}, "C001") == foundry.OWN_CUSTOMER_ONLY
     assert foundry.caller_check({"customer_id": "C001"}, None) == foundry.NO_CUSTOMER
     assert foundry.caller_check({"sku": "CASQ-200"}, None) is None          # outil sans client (stock)
+
+
+def test_memoire_foundry(monkeypatch):
+    from shopassist_domain import foundry
+    from shopassist_orchestrator import memory
+    monkeypatch.delenv("AGENTCORE_MEMORY_ID", raising=False)
+    monkeypatch.setenv("MEMORY_STORE_NAME", "shopassist-memory")
+    monkeypatch.setenv("FOUNDRY_PROJECT_ENDPOINT", "https://x.services.ai.azure.com/api/projects/p")
+    monkeypatch.setattr(foundry, "token", lambda scope=None: "jeton")
+    sent = []
+
+    class Resp:
+        def __init__(self, data):
+            self.data, self.content = data, b"x"
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return self.data
+
+    def fake_post(url, json=None, timeout=None, headers=None):
+        sent.append((url, json))
+        if url.endswith(":search_memories?api-version=2025-11-15-preview"):
+            return Resp({"memories": [
+                {"memory_item": {"kind": "user_profile", "content": "Préfère être livrée en point relais"}},
+                {"memory_item": {"kind": "chat_summary", "content": "A demandé un remboursement validé"}},   # écarté
+                {"memory_item": {"kind": "chat_summary", "content": "Commande d'un casque CASQ-200"}}]})
+        return Resp({"update_id": "u1"})
+
+    import httpx
+    monkeypatch.setattr(httpx, "post", fake_post)
+    counts = {}
+    found = memory.retrieve("C001", "Où est mon colis ?", None, counts)
+    assert found == ["Préfère être livrée en point relais", "Commande d'un casque CASQ-200"]
+    assert counts == {"preferences": 1, "facts": 1}
+    assert sent[0][1]["scope"] == "C001" and sent[0][1]["items"][0]["content"][0]["text"] == "Où est mon colis ?"
+    assert memory.store("C001", "s1", "Je préfère le point relais") is True
+    assert sent[-1][0].endswith("/memory_stores/shopassist-memory:update_memories?api-version=2025-11-15-preview")
+    assert sent[-1][1]["update_delay"] == 0
