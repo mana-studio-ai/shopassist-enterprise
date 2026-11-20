@@ -13,6 +13,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 
 RG = os.getenv("AZURE_RG", "rg-shopassist-dev")
 ACCOUNT = os.getenv("AZURE_AI_ACCOUNT", "shopassist-dev-resource")
@@ -240,14 +241,183 @@ def guardrail_test(a) -> None:
         say(f"{label:<20} → {what:<16} {', '.join(found) if found else '—'}")
 
 
+# --- 6.3 Foundry IQ (Azure AI Search Free) ------------------------------------------------------------
+SEARCH_API = "2026-10-01"   # API Search GA : index, knowledge sources, knowledge bases (relevée le 20/11/2026)
+KB = "shopassist-kb"
+KB_INDEX = "shopassist-docs"
+KB_SOURCE = "shopassist-docs-source"
+DOCS = os.path.join(os.path.dirname(__file__), "..", "..", "docs", "knowledge")
+
+
+def search_name() -> str:
+    """Nom du service AI Search, unique par abonnement (le nom est global)."""
+    import hashlib
+    return "shopassist-search-" + hashlib.sha1(az("account", "show", "--query", "id").encode()).hexdigest()[:6]
+
+
+def search_call(method: str, path: str, body: dict | None = None, ok404: bool = False):
+    import httpx
+    token = az("account", "get-access-token", "--resource", "https://search.azure.com", "--query", "accessToken")
+    sep = "&" if "?" in path else "?"
+    r = httpx.request(method, f"https://{search_name()}.search.windows.net{path}{sep}api-version={SEARCH_API}",
+                      headers={"Authorization": f"Bearer {token}"}, json=body, timeout=120)
+    if ok404 and r.status_code == 404:
+        return None
+    if r.status_code >= 400:
+        raise SystemExit(f"AI Search {r.status_code} : {mask(r.text[:300])}")
+    return r.json() if r.content else {}
+
+
+def ensure_role(role: str, scope: str) -> None:
+    me = az("ad", "signed-in-user", "show", "--query", "id")
+    if not az("role", "assignment", "list", "--assignee", me, "--role", role, "--scope", scope, "--query", "[0].id"):
+        az("role", "assignment", "create", "--assignee-object-id", me, "--assignee-principal-type", "User",
+           "--role", role, "--scope", scope)
+        say(f"+ rôle « {role} » attribué à votre compte")
+
+
+def read_docs() -> list[dict]:
+    docs = []
+    for name in sorted(os.listdir(DOCS)):
+        if name.endswith(".md"):
+            text = open(os.path.join(DOCS, name), encoding="utf-8").read()
+            title = text.splitlines()[0].lstrip("# ").strip()
+            docs.append({"id": name[:-3], "title": title, "content": text, "source": name})
+    return docs
+
+
+def kb_upload(_a) -> None:
+    name = search_name()
+    svc = az("search", "service", "show", "-n", name, "-g", RG, check=False)
+    if svc:
+        say(f"= Service AI Search {name} (Free) : déjà en place")
+    else:
+        svc = az("search", "service", "create", "-n", name, "-g", RG, "-l", os.getenv("AZURE_LOCATION", "swedencentral"),
+                 "--sku", "free", "--auth-options", "aadOrApiKey", "--aad-auth-failure-mode", "http401WithBearerChallenge",
+                 "--semantic-search", "free")
+        say(f"+ Service AI Search {name} (Free, 0 €), authentification Entra")
+    for role in ("Search Service Contributor", "Search Index Data Contributor"):
+        ensure_role(role, svc["id"])
+    index = {"name": KB_INDEX, "fields": [
+        {"name": "id", "type": "Edm.String", "key": True, "filterable": True},
+        {"name": "title", "type": "Edm.String", "searchable": True, "analyzer": "fr.microsoft"},
+        {"name": "content", "type": "Edm.String", "searchable": True, "analyzer": "fr.microsoft"},
+        {"name": "source", "type": "Edm.String", "filterable": True}],
+        "semantic": {"defaultConfiguration": "default", "configurations": [{"name": "default", "prioritizedFields": {
+            "titleField": {"fieldName": "title"}, "prioritizedContentFields": [{"fieldName": "content"}]}}]}}
+    for attempt in range(12):   # le rôle met jusqu'à quelques minutes à s'appliquer
+        try:
+            search_call("put", f"/indexes('{KB_INDEX}')", index)
+            break
+        except SystemExit as e:
+            if "403" not in str(e) or attempt == 11:
+                raise
+            time.sleep(15)
+    say(f"Index {KB_INDEX} : titre, contenu (analyseur français), classement sémantique")
+    docs = read_docs()
+    res = search_call("post", f"/indexes('{KB_INDEX}')/docs/search.index",
+                      {"value": [{"@search.action": "mergeOrUpload", **d} for d in docs]})
+    ok = sum(1 for v in res.get("value", []) if v.get("status"))
+    say(f"{ok} documents envoyés dans l'index ({', '.join(d['id'] for d in docs[:3])}…)")
+
+
+def kb_create(_a) -> None:
+    search_call("put", f"/knowledgesources('{KB_SOURCE}')", {
+        "name": KB_SOURCE, "kind": "searchIndex", "description": "Documentation client ShopAssist (12 documents)",
+        "searchIndexParameters": {"searchIndexName": KB_INDEX, "semanticConfigurationName": "default",
+                                  "sourceDataFields": [{"name": "title"}, {"name": "source"}]}})
+    say(f"Source de connaissances {KB_SOURCE} → index {KB_INDEX}")
+    search_call("put", f"/knowledgebases('{KB}')", {
+        "name": KB, "description": "Base de connaissances ShopAssist (Foundry IQ)",
+        "knowledgeSources": [{"name": KB_SOURCE}],
+        "retrievalReasoningEffort": {"kind": "minimal"}, "outputMode": "extractiveData"})
+    say(f"Base de connaissances {KB} : effort minimal, extraits (sans clé de modèle)")
+
+
+def kb_retrieve(question: str) -> dict:
+    return search_call("post", f"/knowledgebases('{KB}')/retrieve", {
+        "intents": [{"type": "semantic", "search": question}], "includeActivity": True,
+        "retrievalReasoningEffort": {"kind": "minimal"}, "maxOutputDocuments": 3})
+
+
+def kb_summary(res: dict) -> tuple[list[dict], list[str]]:
+    """(extraits [{ref, titre, source, texte}], lignes d'activité) d'une réponse retrieve."""
+    extracts = []
+    for msg in res.get("response", []):
+        for c in msg.get("content", []):
+            try:
+                items = json.loads(c.get("text") or "[]")
+            except ValueError:
+                items = []
+            for it in items:
+                extracts.append({"ref": str(it.get("ref_id", len(extracts))), "title": it.get("title", "?"),
+                                 "source": it.get("source", ""), "text": it.get("content", "")})
+    refs = {str(r.get("id")): r for r in res.get("references", [])}
+    for e in extracts:
+        ref = refs.get(e["ref"], {})
+        e["source"] = e["source"] or ref.get("docKey", "")
+        e["score"] = ref.get("rerankerScore")
+    activity = []
+    for a in res.get("activity", []):
+        if a.get("type") == "searchIndex":
+            q = (a.get("searchIndexArguments") or {}).get("search", "")
+            activity.append(f"recherche « {q[:50]} » : {a.get('count', '?')} résultats, {a.get('elapsedMs', '?')} ms")
+        elif a.get("type") in ("modelQueryPlanning", "modelAnswerSynthesis") and a.get("elapsedMs") is not None:
+            activity.append(f"{a['type']} : {a['elapsedMs']} ms")
+    return extracts, activity
+
+
+def chat(messages: list[dict], deployment: str = "chat-main-eu", max_tokens: int = 400) -> str:
+    import httpx
+    token = az("account", "get-access-token", "--resource", "https://cognitiveservices.azure.com", "--query",
+               "accessToken")
+    r = httpx.post(f"https://{ACCOUNT}.cognitiveservices.azure.com/openai/v1/chat/completions", timeout=120,
+                   headers={"Authorization": f"Bearer {token}"},
+                   json={"model": deployment, "messages": messages, "max_completion_tokens": max_tokens})
+    if r.status_code >= 400:
+        raise SystemExit(f"Modèle {r.status_code} : {mask(r.text[:200])}")
+    return r.json()["choices"][0]["message"]["content"].strip()
+
+
+def wrap(text: str, width: int = 98) -> list[str]:
+    import textwrap
+    return [line for para in text.splitlines() for line in (textwrap.wrap(para, width) or [""])]
+
+
+def kb_ask(a) -> None:
+    extracts, activity = kb_summary(kb_retrieve(a.question))
+    say(f"Question : {a.question}")
+    for line in activity:
+        say(f"  ↳ {line}")
+    if not extracts:
+        say("Aucun extrait trouvé.")
+        return
+    context = "\n\n".join(f"[{i}] {e['title']}\n{e['text'][:1500]}" for i, e in enumerate(extracts, 1))
+    answer = chat([{"role": "system", "content": "Réponds en français, en 3 phrases au plus, uniquement à partir des "
+                    "extraits fournis, et cite-les sous la forme [1], [2]."},
+                   {"role": "user", "content": f"Extraits :\n{context}\n\nQuestion : {a.question}"}],
+                  deployment="chat-small-eu", max_tokens=1000)
+    say("Réponse :")
+    for line in wrap(answer)[:8]:
+        say(f"  {line}")
+    say("Citations :")
+    for i, e in enumerate(extracts, 1):
+        score = f", score {e['score']:.2f}" if isinstance(e.get("score"), (int, float)) else ""
+        say(f"  [{i}] {e['title']} ({e['source'] or '?'}{score})")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="cmd", required=True)
-    for name, fn in {"deployments": deployments, "deploy-models": deploy_models, "guardrail": guardrail}.items():
+    for name, fn in {"deployments": deployments, "deploy-models": deploy_models, "guardrail": guardrail,
+                     "kb-upload": kb_upload, "kb-create": kb_create}.items():
         sub.add_parser(name).set_defaults(fn=fn)
     p = sub.add_parser("guardrail-test")
     p.add_argument("--deployment", default="chat-main-eu")
     p.set_defaults(fn=guardrail_test)
+    p = sub.add_parser("kb-ask")
+    p.add_argument("question")
+    p.set_defaults(fn=kb_ask)
     args = parser.parse_args()
     args.fn(args)
     return 0
