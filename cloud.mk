@@ -4,7 +4,7 @@
 export $(shell [ -f .env ] && sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' .env)
 
 AWS_REGION ?= eu-central-1
-AZURE_RG ?= rg-shopassist
+AZURE_RG ?= rg-shopassist-dev
 AZURE_LOCATION ?= swedencentral
 GCP_REGION ?= europe-west1
 TAG ?= 1
@@ -232,6 +232,14 @@ aws-destroy-manual:   ## 5.6 Détruit la version manuelle AWS (modules 4 et 5) ;
 	@DRY_RUN="$(DRY_RUN)" $(PY) scripts/aws/destroy_manual.py
 
 # --- Azure (modules 6 et 7) ----------------------------------------------------------------------------
+MANUAL6 = @AZURE_RG=$(AZURE_RG) $(PY) scripts/azure/manual6.py
+
+azure-deployments:    ## 6.1 Déploiements de modèles de la ressource Foundry (type, débit, guardrail)
+	$(MANUAL6) deployments
+
+azure-deploy-models:  ## 6.1 Modèle principal, petit modèle et embedding en Data Zone Standard UE ; supprime le Global Standard
+	$(MANUAL6) deploy-models
+
 azure-kb-upload:      ## Compte de stockage + conteneur knowledge, envoi des 12 documents
 	scripts/cloud/azure-kb-upload.sh
 

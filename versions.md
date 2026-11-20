@@ -25,6 +25,19 @@ Relevées le 16/11/2026 (CLI AgentCore et connecteurs Bedrock le 18/11/2026). To
 > `environment` → `envVars`, `${runtime:...}` → plus de référence entre runtimes avant déploiement (`connections` attend un ARN).
 > Le contexte de build doit être dans le projet : d'où le dossier `agentcore/` à la racine. Ports imposés : HTTP 8080, A2A 9000, MCP 8000.
 
+## Modèles Azure (relevés le 20/11/2026, ressource Foundry en `swedencentral`)
+
+| Rôle | Déploiement | Modèle (version) | Type | Retrait annoncé |
+|---|---|---|---|---|
+| Principal | `chat-main-eu` | `gpt-5.5` (2026-04-24) | Data Zone Standard UE, 100 k jetons/min | 26/10/2027 |
+| Petit | `chat-small-eu` | `gpt-5.4-mini` (2026-03-17) | Data Zone Standard UE, 100 k jetons/min | 21/09/2027 |
+| Embedding (mémoire, 6.6) | `embed-eu` | `text-embedding-3-small` (1) | Data Zone Standard UE, 100 k jetons/min | — |
+
+> Choix : la famille GPT-6 (Astra, Sol, Luna, Terra) est déployable en Data Zone Standard UE, mais elle n'apparaît pas encore dans
+> le tableau « outils par modèle » de Foundry Agent Service (limits-quotas-regions, 18/11/2026) : A2A, Foundry IQ, MCP et
+> OpenAPI n'y sont documentés que jusqu'à `gpt-5.5`. `gpt-5.5` et `gpt-5.4-mini` y sont marqués « Yes » pour ces quatre outils
+> (`gpt-5-mini` ne l'est pas pour A2A). Mise à niveau automatique : `OnceCurrentVersionExpired`.
+
 ## À revérifier au tournage
 
 Ces éléments évoluent vite. Les commentaires `# à vérifier` dans le code signalent les mêmes points.
