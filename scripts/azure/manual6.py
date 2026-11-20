@@ -71,12 +71,19 @@ def deployment_rows(deployments: list[dict]) -> list[list[str]]:
 
 
 # --- Appels Azure (az CLI, session az login) ----------------------------------------------------------
+def az_error(stderr: str) -> str:
+    """Cause lisible d'un échec az : la première ligne « ERROR: … » (la dernière ligne n'est souvent que « Target: … »)."""
+    lines = [l.strip() for l in stderr.splitlines() if l.strip()]
+    errors = [l for l in lines if l.startswith("ERROR")]
+    return (errors[0] if errors else (lines[-1] if lines else "erreur az"))[:300]
+
+
 def az(*args: str, check: bool = True) -> dict | list | None:
     res = subprocess.run(["az", *args, "-o", "json"], capture_output=True, text=True)
     if res.returncode:
         if not check:
             return None
-        raise SystemExit(mask(res.stderr.strip().splitlines()[-1] if res.stderr.strip() else "erreur az"))
+        raise SystemExit(mask(az_error(res.stderr)))
     return json.loads(res.stdout) if res.stdout.strip() else None
 
 

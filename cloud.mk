@@ -303,7 +303,13 @@ azure-api:            ## 6.7 Container App shopassist-api (identité managée, F
 azure-api-health:     ## 6.7 GET /health de l'API déployée (adresse abrégée)
 	$(APP67) api-health
 
-azure-console:        ## 6.8 Build de la Console, Static Web App Free, publication, CORS de l'API restreint
+azure-api-lock:       ## 6.7 Accès à l'API limité à l'IP publique du poste (robots, /approvals) ; les autres reçoivent 403
+	$(APP67) api-lock
+
+azure-api-unlock:     ## 6.7 Retire la restriction d'accès de l'API
+	$(APP67) api-unlock
+
+azure-console:        ## 6.8 Build de la Console, site statique du stockage (swedencentral), CORS de l'API restreint
 	$(APP67) console
 
 azure-scenarios:      ## 6.8 Les scénarios de recette contre l'API Azure déployée (make scenarios BACKEND=azure)
