@@ -240,6 +240,13 @@ azure-deployments:    ## 6.1 Déploiements de modèles de la ressource Foundry (
 azure-deploy-models:  ## 6.1 Modèle principal, petit modèle et embedding en Data Zone Standard UE ; supprime le Global Standard
 	$(MANUAL6) deploy-models
 
+azure-guardrail:      ## 6.2 Guardrail shopassist-guardrail (Prompt Shields, liste « cartes-bancaires ») assigné aux deux modèles
+	$(MANUAL6) guardrail
+
+DEPLOYMENT ?= chat-main-eu
+azure-guardrail-test: ## 6.2 Injection directe, injection indirecte, numéro de carte, question normale : make azure-guardrail-test [DEPLOYMENT=…]
+	$(MANUAL6) guardrail-test --deployment $(DEPLOYMENT)
+
 azure-kb-upload:      ## Compte de stockage + conteneur knowledge, envoi des 12 documents
 	scripts/cloud/azure-kb-upload.sh
 
