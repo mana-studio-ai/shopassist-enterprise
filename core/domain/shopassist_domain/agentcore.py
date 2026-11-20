@@ -221,13 +221,38 @@ def guardrail_config() -> dict | None:
     return {"guardrailIdentifier": os.environ["GUARDRAIL_ID"], "guardrailVersion": os.getenv("GUARDRAIL_VERSION", "DRAFT")}
 
 
+# Hosted agents Foundry (A2A) : la passerelle appelle POST /a2a ou POST /invocations/a2a, et lit la carte sous
+# /invocations/a2a/.well-known/agent-card.json. Nos serveurs A2A servent tout à la racine : on réécrit le chemin.
+FOUNDRY_A2A_PREFIXES = ("/invocations/a2a", "/a2a")
+
+
+def foundry_a2a_path(path: str) -> str:
+    for prefix in FOUNDRY_A2A_PREFIXES:
+        if path == prefix or path.startswith(prefix + "/"):
+            return path[len(prefix):] or "/"
+    return path
+
+
 class PingMiddleware:
-    """GET /ping (AgentCore Runtime) et GET /readiness (hosted agents Foundry) : contrôle de santé, tous protocoles."""
+    """GET /ping (AgentCore Runtime) et GET /readiness (hosted agents Foundry) : contrôle de santé, tous protocoles.
+
+    Réécrit aussi les chemins A2A des hosted agents Foundry (/a2a, /invocations/a2a/…) vers la racine du serveur A2A,
+    et y recopie le client des métadonnées du message dans l'en-tête x-client-customer-id (non relayé par la passerelle).
+    """
 
     def __init__(self, app):
         self.app = app
 
     async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and (path := foundry_a2a_path(scope.get("path", ""))) != scope.get("path"):
+            scope = {**scope, "path": path, "raw_path": path.encode()}
+            if scope.get("method") == "POST":       # client du message A2A -> en-tête lu par les agents
+                from .a2a_compat import _replay, customer_from_metadata, read_body
+                body = await read_body(receive)
+                receive = _replay(body)
+                names = {k.lower() for k, _ in scope.get("headers", [])}
+                if (customer := customer_from_metadata(body)) and FOUNDRY_CUSTOMER_HEADER.encode() not in names:
+                    scope["headers"] = [*scope.get("headers", []), (FOUNDRY_CUSTOMER_HEADER.encode(), customer.encode())]
         if scope["type"] == "http" and scope.get("path") in ("/ping", "/readiness") and scope.get("method") in ("GET", "HEAD"):
             body = json.dumps({"status": "Healthy", "time_of_last_update": int(time.time())}).encode()
             await send({"type": "http.response.start", "status": 200,

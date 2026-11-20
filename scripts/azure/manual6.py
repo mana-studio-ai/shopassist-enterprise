@@ -495,16 +495,110 @@ def agents(_a) -> None:
         say(line)
 
 
+def _wrap(text: str, indent: str = "  ", width: int = 96) -> list[str]:
+    import textwrap
+    lines = []
+    for para in (text or "").strip().splitlines():
+        lines += textwrap.wrap(para, width - len(indent), initial_indent=indent, subsequent_indent=indent) or [""]
+    return lines
+
+
+def _a2a_text(result: dict) -> tuple[str, str, list]:
+    """Texte, état et outils d'une réponse SendMessage A2A 1.0 ({"task": …} ou {"message": …})."""
+    task, msg = result.get("task") or {}, result.get("message")
+    def texts(parts):
+        return [p["text"] for p in parts or [] if p.get("text")]
+    tools: list = []
+    for a in task.get("artifacts", []):
+        for p in a.get("parts", []):
+            if isinstance(p.get("data"), dict):
+                tools += p["data"].get("tool_calls", [])
+    found = [t for a in task.get("artifacts", []) for t in texts(a.get("parts"))]
+    if not found and task.get("status", {}).get("message"):
+        found = texts(task["status"]["message"].get("parts"))
+    if not found:
+        agent_msgs = [m for m in task.get("history", []) if m.get("role") == "ROLE_AGENT"]
+        found = texts((msg or (agent_msgs[-1] if agent_msgs else {})).get("parts"))
+    state = task.get("status", {}).get("state", "TASK_STATE_COMPLETED" if msg else "?")
+    return "\n".join(found), state.replace("TASK_STATE_", "").lower(), tools
+
+
+def agent_ask(a) -> None:
+    """Question à un hosted agent : A2A 1.0 (client dans les métadonnées) ou invocations (orchestrateur)."""
+    import httpx
+    import uuid
+    token = az("account", "get-access-token", "--resource", "https://ai.azure.com", "--query", "accessToken")
+    headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+    base = f"{project_endpoint()}/agents/{a.agent}/endpoint/protocols"
+    started = time.perf_counter()
+    if a.agent == "orchestrator":
+        r = httpx.post(f"{base}/invocations?api-version=v1", headers=headers, timeout=300,
+                       json={"customer_id": a.customer, "question": a.question})
+        elapsed = time.perf_counter() - started
+        if r.status_code >= 400:
+            raise SystemExit(f"Foundry {r.status_code} : {mask(r.text[:300])}")
+        out = r.json()
+        say(f"Agent orchestrator (hosted, invocations) · client {a.customer} · {elapsed:.1f} s")
+        say(f"Intention : {out.get('intent') or '?'}")
+        for line in _wrap(out.get("answer") or out.get("error") or "(pas de réponse)"):
+            say(line)
+        for step in (out.get("trace") or [])[:6]:
+            if isinstance(step, dict):
+                say(f"  › {step.get('agent') or step.get('node') or step.get('step', '?')}"
+                    f"{' (' + str(step['latency_ms']) + ' ms)' if step.get('latency_ms') else ''}")
+        if out.get("pending_approval"):
+            say("Validation humaine demandée : " + mask(str(out["pending_approval"].get("summary")
+                                                          or out["pending_approval"]))[:90])
+        return
+    body = {"jsonrpc": "2.0", "id": "1", "method": "SendMessage", "params": {"message": {
+        "messageId": str(uuid.uuid4()), "role": "ROLE_USER", "parts": [{"text": a.question}],
+        "metadata": {"customer_id": a.customer}}}}
+    r = httpx.post(f"{base}/a2a?api-version=v1", headers={**headers, "A2A-Version": "1.0"}, json=body, timeout=300)
+    elapsed = time.perf_counter() - started
+    if r.status_code >= 400:
+        raise SystemExit(f"Foundry {r.status_code} : {mask(r.text[:300])}")
+    rpc = r.json()
+    if "error" in rpc:
+        err = rpc["error"]
+        detail = err.get("data", {}).get("detail") if isinstance(err.get("data"), dict) else None
+        raise SystemExit(f"A2A {err.get('code')} : {mask(detail or err.get('message', ''))[:300]}")
+    text, state, tools = _a2a_text(rpc.get("result") or {})
+    say(f"Agent {a.agent} (hosted, A2A 1.0) · client {a.customer} · {state} · {elapsed:.1f} s")
+    for line in _wrap(text or "(pas de texte)"):
+        say(line)
+    if tools:
+        names = [t.get("name", "?") if isinstance(t, dict) else str(t) for t in tools]
+        say("Outils : " + ", ".join(dict.fromkeys(names)))
+
+
+_PORTAL_URL = re.compile(r"https://(ai\.azure\.com|portal\.azure\.com|[a-z.]*azure\.(com|net))/\S*")
+
+
+def filter_output(_a) -> None:
+    """Filtre de sortie (azd up, azd deploy) pour le tournage : URL de portail et de playground, GUID, avis de mise à
+    jour d'azd. Lit l'entrée standard ligne à ligne, sans tampon."""
+    for line in sys.stdin:
+        if "Update available" in line or "aka.ms/azd/upgrade" in line or "To update, visit" in line:
+            continue
+        line = _PORTAL_URL.sub(lambda m: "https://" + m.group(1) + "/…", line.rstrip("\n"))
+        say(line)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="cmd", required=True)
     for name, fn in {"deployments": deployments, "deploy-models": deploy_models, "guardrail": guardrail,
                      "kb-upload": kb_upload, "kb-create": kb_create, "agents-env": agents_env,
-                     "agents": agents}.items():
+                     "agents": agents, "filter": filter_output}.items():
         sub.add_parser(name).set_defaults(fn=fn)
     p = sub.add_parser("guardrail-test")
     p.add_argument("--deployment", default="chat-main-eu")
     p.set_defaults(fn=guardrail_test)
+    p = sub.add_parser("agent-ask")
+    p.add_argument("agent", choices=AGENT_NAMES)
+    p.add_argument("question")
+    p.add_argument("--customer", default="C001")
+    p.set_defaults(fn=agent_ask)
     p = sub.add_parser("kb-ask")
     p.add_argument("question")
     p.set_defaults(fn=kb_ask)

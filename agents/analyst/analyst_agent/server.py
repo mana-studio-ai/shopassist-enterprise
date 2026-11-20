@@ -61,7 +61,7 @@ def app(port: int | None = None):
     handler = DefaultRequestHandler(agent_executor=AnalystExecutor(), task_store=InMemoryTaskStore(),
                                     agent_card=card)
     return PingMiddleware(A2AVersionMiddleware(
-        Starlette(routes=create_agent_card_routes(card) + create_jsonrpc_routes(handler, rpc_url="/"))))
+        Starlette(routes=create_agent_card_routes(card) + create_jsonrpc_routes(handler, rpc_url="/", enable_v0_3_compat=True))))
 
 
 if __name__ == "__main__":

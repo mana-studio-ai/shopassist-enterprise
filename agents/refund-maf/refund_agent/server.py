@@ -75,7 +75,8 @@ def app(port: int | None = None):
     card = agent_card(os.getenv("PUBLIC_URL", f"http://127.0.0.1:{port}/"))
     handler = DefaultRequestHandler(agent_executor=TracingA2AExecutor(build_agent()),
                                     task_store=InMemoryTaskStore(), agent_card=card)
-    routes = create_agent_card_routes(card) + create_jsonrpc_routes(handler, rpc_url="/")
+    # A2A 1.0 et 0.3 sur le même point d'accès : azd ai agent invoke et la passerelle Foundry envoient du 0.3
+    routes = create_agent_card_routes(card) + create_jsonrpc_routes(handler, rpc_url="/", enable_v0_3_compat=True)
     return PingMiddleware(A2AVersionMiddleware(IdentityMiddleware(Starlette(routes=routes))))
 
 

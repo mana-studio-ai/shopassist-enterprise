@@ -262,6 +262,15 @@ azure-agents-env:     ## 6.4 Environnement azd relié au projet Foundry existant
 azure-agents:         ## 6.4 Hosted agents du projet : type, version, protocole, état, identité Entra (masquée)
 	$(MANUAL6) agents
 
+azure-agents-up:      ## 6.4 💶 azd up depuis la racine, sortie filtrée pour le tournage (URL de portail et GUID masqués)
+	@bash -o pipefail -c 'azd up --no-prompt 2>&1 | AZURE_RG=$(AZURE_RG) $(PY) -u scripts/azure/manual6.py filter'
+
+azure-agents-deploy:  ## 6.4 💶 azd deploy (images et nouvelles versions des agents), sortie filtrée pour le tournage
+	@bash -o pipefail -c 'azd deploy --no-prompt 2>&1 | AZURE_RG=$(AZURE_RG) $(PY) -u scripts/azure/manual6.py filter'
+
+azure-agent-ask:      ## 6.4 Question à un hosted agent : make azure-agent-ask AGENT=refund Q="…" [CUSTOMER=C001]
+	$(MANUAL6) agent-ask $(AGENT) "$(Q)" --customer $(CUSTOMER)
+
 azure-mcp-deploy:     ## Serveur MCP Commandes sur Container Apps (ingress interne)
 	az containerapp up -n orders-mcp -g $(AZURE_RG) -l $(AZURE_LOCATION) --source mcp-servers/orders --ingress internal --target-port 8100 \
 	  --env-vars STRICT_IDENTITY=true

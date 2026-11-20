@@ -8,6 +8,7 @@ from strands import Agent
 from strands.multiagent.a2a import A2AServer
 from strands.multiagent.a2a.executor import StrandsA2AExecutor
 
+from shopassist_domain.a2a_compat import A2A10CompatMiddleware
 from shopassist_domain.agentcore import (PingMiddleware, customer_from_headers, guardrail_config, user_token,
                                         user_token_from_headers)
 
@@ -136,7 +137,8 @@ def app(port: int | None = None):
                        skills=None, enable_a2a_compliant_streaming=True)
     server.request_handler.agent_executor = TracingExecutor(
         agent_factory=lambda context_id: build_agent(), enable_a2a_compliant_streaming=True)
-    return PingMiddleware(IdentityMiddleware(server.to_starlette_app()))
+    # Foundry relaie les méthodes A2A 1.0 (SendMessage…) : traduites pour ce serveur 0.3 (module 6.4)
+    return PingMiddleware(A2A10CompatMiddleware(IdentityMiddleware(server.to_starlette_app())))
 
 
 if __name__ == "__main__":
