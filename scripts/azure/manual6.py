@@ -587,7 +587,8 @@ def _a2a_text(result: dict) -> tuple[str, str, list]:
         for p in a.get("parts", []):
             if isinstance(p.get("data"), dict):
                 tools += p["data"].get("tool_calls", [])
-    found = [t for a in task.get("artifacts", []) for t in texts(a.get("parts"))]
+    # Un artefact streamé arrive en fragments (Strands, un par jeton) : ils se suivent sans séparateur.
+    found = [t for t in ("".join(texts(a.get("parts"))) for a in task.get("artifacts", [])) if t]
     if not found and task.get("status", {}).get("message"):
         found = texts(task["status"]["message"].get("parts"))
     if not found:

@@ -48,6 +48,25 @@ def session_context(request: Request):
     return context.attach(baggage.set_baggage("session.id", sid))
 
 
+def foundry_tracer():
+    """7.4 : traces du graphe LangGraph vers Application Insights (hosted agent Foundry, onglet Traces).
+
+    Spans OpenTelemetry au format gen_ai (invoke_agent, chat, execute_tool) émis par langchain-azure-ai. Actif seulement
+    sur Azure, avec APPLICATIONINSIGHTS_CONNECTION_STRING (make azure-tracing) et l'extra « azure » installé.
+    """
+    conn = os.getenv("APPLICATIONINSIGHTS_CONNECTION_STRING")
+    if not conn or os.getenv("CLOUD") != "azure":
+        return None
+    try:
+        from langchain_azure_ai.callbacks.tracers import AzureAIOpenTelemetryTracer
+    except ImportError:
+        return None
+    return AzureAIOpenTelemetryTracer(connection_string=conn, enable_content_recording=True, name="orchestrator",
+                                      agent_id="orchestrator", provider_name="azure.ai.openai",
+                                      trace_all_langgraph_nodes=True)
+
+
+TRACER = foundry_tracer()
 CUSTOMER_HEADER = "x-client-customer-id"   # hosted agents Foundry : seuls les en-têtes x-client-* traversent la passerelle
 
 
@@ -87,6 +106,8 @@ async def invocations(request: Request) -> JSONResponse:
 async def _invoke(body: dict) -> JSONResponse:
     thread_id = body.get("thread_id") or f"t-{uuid.uuid4().hex[:12]}"
     cfg = {"configurable": {"thread_id": thread_id}}
+    if TRACER is not None:
+        cfg |= {"callbacks": [TRACER], "metadata": {"thread_id": thread_id, "customer_id": body.get("customer_id")}}
     if body.get("question") == "__whoami__" and os.getenv("ALLOW_WHOAMI") == "true":
         from .whoami import report
         return JSONResponse({"thread_id": thread_id, "whoami": report()})

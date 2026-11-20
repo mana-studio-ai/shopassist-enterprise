@@ -15,20 +15,40 @@ variable "deployment_type" {
   default     = "DataZoneStandard"
   description = "Les politiques OPA (policies/terraform) refusent tout autre type"
 }
-variable "models" {
-  type = map(object({ name = string, version = string, capacity = number }))
+variable "chat_main" {
+  type        = object({ model = string, version = string, capacity = number })
+  description = "Déploiement chat-main-eu (versions.md)"
 }
-variable "alert_email" { type = string }
-variable "acr_image_prefix" {
+variable "chat_small" {
+  type        = object({ model = string, version = string, capacity = number })
+  description = "Déploiement chat-small-eu (versions.md)"
+}
+variable "embedding" {
+  type        = object({ model = string, version = string, capacity = number })
+  description = "Déploiement embed-eu (Foundry Memory, 6.6)"
+}
+variable "enable_key_vault" {
+  type    = bool
+  default = false
+}
+variable "enable_private_endpoint" {
+  type        = bool
+  default     = false
+  description = "7.3 : VNet + Private Endpoint du Key Vault (payant, ≈ 0,01 €/h)"
+}
+variable "admin_ip" {
   type        = string
-  description = "Registre d'images (sortie acr_login_server d'un premier apply, ou registre existant)"
+  default     = null
+  description = "Adresse publique du poste qui lance Terraform, admise par le Key Vault quand le Private Endpoint est actif"
 }
-variable "image_tag" {
-  type    = string
-  default = "1.0.0"
+variable "enable_apim" {
+  type        = bool
+  default     = false
+  description = "7.2 : API Management Basic v2 (payant, ≈ 0,24 €/h)"
 }
 variable "carrier_api_key" {
-  type      = string
-  sensitive = true
-  default   = "demo-carrier-key"
+  type        = string
+  sensitive   = true
+  default     = null
+  description = "Clé fictive du transporteur (CARRIER_API_KEY de .env), écrite dans le Key Vault si activé"
 }

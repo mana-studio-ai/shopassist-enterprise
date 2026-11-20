@@ -12,6 +12,9 @@ test = ["pytest>=8", "pytest-asyncio>=0.24"]
 # invoke_agent du graphe LangGraph, attributs gen_ai.*) exige le paquet langchain ; ne pas ajouter
 # opentelemetry-instrumentation-langchain, qui la désactiverait (vérifié avec aws-opentelemetry-distro 0.23).
 observability = ["aws-opentelemetry-distro>=0.18.0", "langchain>=1.0,<2"]
+# Module 7.4 : traces vers Application Insights (hosted agent Foundry). langchain-azure-ai 1.2.0 : les versions
+# suivantes exigent azure-ai-contentunderstanding en préversion (vérifié le 21/11/2026).
+azure = ["langchain-azure-ai[opentelemetry]==1.2.0", "azure-monitor-opentelemetry==1.8.12"]
 
 [tool.uv.sources]
 shopassist-domain = { path = "../domain", editable = true }

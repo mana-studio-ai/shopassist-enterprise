@@ -1,12 +1,10 @@
 output "resource_group" { value = azurerm_resource_group.this.name }
+output "foundry_account" { value = module.foundry.account_name }
 output "foundry_project_endpoint" { value = module.foundry.project_endpoint }
-output "api_url" { value = "https://${module.container_apps.fqdns["api"]}" }
-output "mcp_internal_url" { value = "https://${module.container_apps.fqdns["mcp"]}/mcp" }
-output "acr_login_server" { value = module.container_apps.acr_login_server }
-output "apim_gateway_url" { value = module.apim.gateway_url }
-output "console_url" { value = module.console.console_url }
-output "console_deployment_token" {
-  value     = module.console.deployment_token
-  sensitive = true
-}
-output "foundry_project_id" { value = module.foundry.project_id }
+output "search_service" { value = module.search.search_name }
+output "container_apps_environment" { value = azurerm_container_app_environment.this.name }
+output "console_storage_account" { value = azurerm_storage_account.console.name }
+output "console_url" { value = azurerm_storage_account.console.primary_web_endpoint }
+output "key_vault_uri" { value = try(module.key_vault[0].uri, null) }
+output "apim_gateway_url" { value = try(module.apim[0].gateway_url, null) }
+output "foundry_project_id" { value = module.foundry.project_id } # module 10 : make mc-chaos (scripts/ops.py)

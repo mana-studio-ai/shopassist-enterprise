@@ -1,65 +1,46 @@
-# Azure AI Search (niveau Basic, identité managée) + stockage des documents pour Foundry IQ (module 6.3)
+# Azure AI Search, niveau Free, pour Foundry IQ (module 6.3). Index et base de connaissances : make azure-kb-upload et
+# make azure-kb-create (API de données de Search, authentification Entra), comme dans la version manuelle.
 terraform {
   required_version = ">= 1.11"
   required_providers {
     azurerm = { source = "hashicorp/azurerm", version = "~> 4.50" }
-    azapi   = { source = "azure/azapi", version = "~> 2.7" }
   }
 }
-variable "name" { type = string }
+variable "name" {
+  type        = string
+  description = "Nom global : shopassist-search-<6 premiers caractères du SHA-1 de l'ID d'abonnement> (manual6.search_name)"
+}
 variable "resource_group_name" { type = string }
 variable "location" { type = string }
+variable "readers" {
+  type        = map(string)
+  description = "Identités autorisées à lire l'index (Search Index Data Reader) : clé lisible -> principal_id"
+  default     = {}
+}
 variable "tags" {
   type    = map(string)
   default = {}
 }
-variable "docs_path" { type = string }
 resource "azurerm_search_service" "this" {
-  name                          = "srch-${var.name}"
+  #checkov:skip=CKV_AZURE_124:niveau Free, sans réseau privé (Private Endpoint démontré sur le Key Vault, 7.3)
+  #checkov:skip=CKV_AZURE_207:niveau Free ; l'index est alimenté par l'API (make azure-kb-upload), pas par un indexeur
+  #checkov:skip=CKV_AZURE_208:niveau Free, sans réplica
+  #checkov:skip=CKV_AZURE_209:niveau Free, sans réplica
+  name                          = var.name
   resource_group_name           = var.resource_group_name
   location                      = var.location
-  sku                           = "basic"
-  local_authentication_enabled  = false
-  public_network_access_enabled = false
-  semantic_search_sku           = "free"
-  identity { type = "SystemAssigned" }
-  tags = var.tags
+  sku                           = "free"
+  local_authentication_enabled  = true # clés et Entra, comme la version manuelle ; les scripts n'utilisent que Entra
+  authentication_failure_mode   = "http401WithBearerChallenge"
+  public_network_access_enabled = true
+  tags                          = var.tags
 }
-resource "azurerm_storage_account" "docs" {
-  name                            = substr(replace("st${var.name}docs", "-", ""), 0, 24)
-  resource_group_name             = var.resource_group_name
-  location                        = var.location
-  account_tier                    = "Standard"
-  account_replication_type        = "LRS"
-  shared_access_key_enabled       = false
-  allow_nested_items_to_be_public = false
-  tags                            = var.tags
-}
-resource "azurerm_storage_container" "knowledge" {
-  name               = "knowledge"
-  storage_account_id = azurerm_storage_account.docs.id
-}
-resource "azurerm_storage_blob" "doc" {
-  for_each               = fileset(var.docs_path, "*.md")
-  name                   = each.value
-  storage_account_name   = azurerm_storage_account.docs.name
-  storage_container_name = azurerm_storage_container.knowledge.name
-  type                   = "Block"
-  source                 = "${var.docs_path}/${each.value}"
-}
-resource "azurerm_role_assignment" "search_reads_blobs" {
-  scope                = azurerm_storage_account.docs.id
-  role_definition_name = "Storage Blob Data Reader"
-  principal_id         = azurerm_search_service.this.identity[0].principal_id
-}
-# La base de connaissances Foundry IQ (knowledge source + knowledge base) est créée par l'API de
-# Azure AI Search : script fourni appelé ici, idempotent.
-resource "terraform_data" "foundry_iq" {
-  triggers_replace = [azurerm_search_service.this.id, azurerm_storage_container.knowledge.id]
-  provisioner "local-exec" {
-    command = "python3 ${path.module}/../../../../scripts/azure/foundry_iq.py --search ${azurerm_search_service.this.name} --storage ${azurerm_storage_account.docs.id} --container knowledge --kb shopassist-kb"
-  }
+resource "azurerm_role_assignment" "reader" {
+  for_each             = var.readers
+  scope                = azurerm_search_service.this.id
+  role_definition_name = "Search Index Data Reader"
+  principal_id         = each.value
+  principal_type       = "ServicePrincipal"
 }
 output "search_id" { value = azurerm_search_service.this.id }
-output "search_endpoint" { value = "https://${azurerm_search_service.this.name}.search.windows.net" }
-output "storage_id" { value = azurerm_storage_account.docs.id }
+output "search_name" { value = azurerm_search_service.this.name }

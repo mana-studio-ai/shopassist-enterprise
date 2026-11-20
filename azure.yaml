@@ -53,6 +53,7 @@ services:
         CHAT_SMALL_DEPLOYMENT: chat-small-eu
       PLAYGROUND_CUSTOMER_ID: C001   # playground du portail : client de démonstration (Sarah Martin), formation seulement
       MEMORY_STORE_NAME: ${MEMORY_STORE_NAME}   # 6.6 : écrit par make azure-memory (vide avant : pas de mémoire)
+      APPLICATIONINSIGHTS_CONNECTION_STRING: ${APPLICATIONINSIGHTS_CONNECTION_STRING}   # 7.4 : écrit par make azure-tracing (vide : pas de traces)
     container: { resources: { cpu: "0.5", memory: 1Gi } }
 
   orders:

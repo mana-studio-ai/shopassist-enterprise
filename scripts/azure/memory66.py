@@ -2,6 +2,7 @@
 
     make azure-memory                 # magasin shopassist-memory (profil + résumés), rôle du projet, variable azd
     make azure-chat USER=sarah        # client terminal : chaque lancement ouvre une nouvelle session
+    make azure-chat USER=sarah Q="…"  # une seule question, puis fin de la session
     make azure-memories USER=sarah    # souvenirs retenus pour ce client (portée = identifiant client)
     make azure-memory-reset USER=sarah
 
@@ -101,15 +102,22 @@ def chat(a) -> None:
     cid, name = customer(a.user)
     session = f"chat-{cid}-{int(time.time())}"
     url = f"{manual6.project_endpoint()}/agents/orchestrator/endpoint/protocols/invocations?api-version=v1"
-    say(f"Nouvelle session — {name} ({cid}). « exit » pour quitter.")
+    say(f"Nouvelle session — {name} ({cid})." + ("" if a.q else " « exit » pour quitter."))
+    pending = [a.q] if a.q else None         # Q="…" : une question, puis fin de session (commande filmée)
     while True:
-        try:
-            msg = input("> ").strip()
-        except EOFError:
-            print()
-            break
-        if not sys.stdin.isatty():           # questions envoyées par un tube : on les réaffiche
-            print(msg)
+        if pending is not None:
+            if not pending:
+                break
+            msg = pending.pop().strip()
+            print(f"> {msg}")
+        else:
+            try:
+                msg = input("> ").strip()
+            except EOFError:
+                print()
+                break
+            if not sys.stdin.isatty():       # questions envoyées par un tube : on les réaffiche
+                print(msg)
         if msg in ("exit", "quit", ""):
             break
         token = az("account", "get-access-token", "--resource", "https://ai.azure.com", "--query", "accessToken")
@@ -129,6 +137,8 @@ def main() -> int:
     for name, fn in {"list": memories, "reset": reset, "chat": chat}.items():
         p = sub.add_parser(name)
         p.add_argument("--user", default="sarah")
+        if name == "chat":
+            p.add_argument("--q", default="")
         p.set_defaults(fn=fn)
     a = ap.parse_args()
     a.fn(a)
