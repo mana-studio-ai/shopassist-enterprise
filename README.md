@@ -62,7 +62,7 @@ Sur un abonnement Azure neuf, `make bootstrap-state CLOUD=azure` enregistre d'ab
 | Dossier | Contenu |
 |---|---|
 | `infra/modules`, `infra/envs` | Modules Terraform par cloud ; environnements `aws`, `azure`, `gcp`, `multicloud`, `cicd`, `observability` |
-| `infra/aws-agents`, `infra/azure-agents` | Projets de la CLI AgentCore et d'azd (déploiement manuel des modules 4 et 6) |
+| `infra/aws-agents`, `azure.yaml` + `infra/azure-agents` | Projets de la CLI AgentCore et d’azd (déploiement manuel des modules 4 et 6 ; azure.yaml à la racine, l’extension refuse les chemins en « .. ») |
 | `config` | Catalogues d'agents par backend, URL des API, registre de gouvernance, prix |
 | `evals` | Jeux de données versionnés, seuils, juges, rapports |
 | `security` | Campagnes d'attaques, configuration promptfoo, empreintes des outils MCP |

@@ -413,7 +413,7 @@ def kb_ask(a) -> None:
 
 # --- 6.4 Hosted agents (azd) -------------------------------------------------------------------------
 PROJECT = os.getenv("AZURE_AI_PROJECT", "shopassist-dev")
-AGENTS_DIR = os.path.join(os.path.dirname(__file__), "..", "..", "infra", "azure-agents")
+AGENTS_DIR = os.path.join(os.path.dirname(__file__), "..", "..")   # azure.yaml à la racine du dépôt
 AGENT_NAMES = ["orchestrator", "orders", "knowledge", "refund", "analyst"]
 
 
@@ -449,11 +449,11 @@ def agents_env(_a) -> None:
     for key, value in values.items():
         azd("env", "set", key, value)
     subprocess.run(["azd", "config", "set", "auth.useAzCliAuth", "true"], check=True, capture_output=True)
-    say("Environnement azd shopassist-dev (infra/azure-agents/.azure, non versionné) :")
+    say("Environnement azd shopassist-dev (.azure/, non versionné) :")
     say(f"  projet Foundry   {PROJECT} ({ACCOUNT})")
     say(f"  base Foundry IQ  {values['SEARCH_ENDPOINT'].split('//')[1]}")
     say("  authentification session az login (auth.useAzCliAuth)")
-    say("Suite : cd infra/azure-agents && azd up")
+    say("Suite : azd up (depuis la racine du dépôt)")
 
 
 def _find(obj, *names):
@@ -486,7 +486,7 @@ def agent_row(agent: dict) -> list[str]:
 def agents(_a) -> None:
     data = (project_call("get", "/agents") or {}).get("data", [])
     if not data:
-        say("Aucun agent dans le projet : cd infra/azure-agents && azd up")
+        say("Aucun agent dans le projet : azd up (depuis la racine du dépôt)")
         return
     rows = [agent_row(a) for a in sorted(data, key=lambda a: AGENT_NAMES.index(a["name"])
                                          if a.get("name") in AGENT_NAMES else 99)]

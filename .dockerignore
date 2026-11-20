@@ -15,3 +15,5 @@ infra
 # Projet AgentCore : sa propre sortie de synthèse (sinon l'asset se copie lui-même)
 agentcore
 .aws-manual.env
+# Environnements azd (azure.yaml à la racine)
+.azure
