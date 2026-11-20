@@ -2,7 +2,8 @@
 
 Recherche (`search_knowledge`) selon KNOWLEDGE_BACKEND :
 - `local` (défaut) : base documentaire du dépôt (docs/knowledge), copiée dans l'image ;
-- `bedrock-kb` : Bedrock Knowledge Bases (API Retrieve, KNOWLEDGE_BASE_ID), module 4.
+- `bedrock-kb` : Bedrock Knowledge Bases (API Retrieve, KNOWLEDGE_BASE_ID), module 4 ;
+- `foundry-iq` : base Foundry IQ sur Azure AI Search (SEARCH_ENDPOINT, KNOWLEDGE_BASE_NAME), module 6, jeton Entra.
 """
 from __future__ import annotations
 
@@ -62,11 +63,44 @@ def search_bedrock_kb(query: str, client=None) -> list[dict]:
     return out
 
 
+SEARCH_API = "2026-10-01"   # API Azure AI Search GA (bases de connaissances Foundry IQ)
+
+
+def search_foundry_iq(query: str, post=None) -> list[dict]:
+    """Recherche dans la base Foundry IQ (effort minimal, extraits) : les 3 meilleurs documents, avec leur source."""
+    import json
+    if post is None:
+        import httpx
+        from shopassist_domain import foundry
+
+        def post(url, body):
+            r = httpx.post(url, json=body, timeout=30,
+                           headers={"Authorization": f"Bearer {foundry.token(foundry.SEARCH_SCOPE)}"})
+            r.raise_for_status()
+            return r.json()
+    kb = os.getenv("KNOWLEDGE_BASE_NAME", "shopassist-kb")
+    res = post(f"{os.environ['SEARCH_ENDPOINT'].rstrip('/')}/knowledgebases('{kb}')/retrieve?api-version={SEARCH_API}",
+               {"intents": [{"type": "semantic", "search": query}], "retrievalReasoningEffort": {"kind": "minimal"},
+                "maxOutputDocuments": 3})
+    refs = {str(r.get("id")): r for r in res.get("references", [])}
+    out = []
+    for msg in res.get("response", []):
+        for content in msg.get("content", []):
+            for item in json.loads(content.get("text") or "[]"):
+                ref = refs.get(str(item.get("ref_id")), {})
+                out.append({"source": f"{ref.get('docKey', item.get('title', 'kb'))}.md", "section": item.get("title", ""),
+                            "text": item.get("content", ""), "score": round(float(ref.get("rerankerScore") or 0), 3)})
+    return out[:3]
+
+
 def search_knowledge(query: str) -> dict:
     """Recherche dans les politiques de la boutique et les fiches produits. Renvoie les extraits avec leur source."""
     started = time.perf_counter()
     if os.getenv("KNOWLEDGE_BACKEND", "local") == "bedrock-kb":
         return {"results": search_bedrock_kb(query), "backend": "bedrock-kb",
+                "elapsed_ms": round((time.perf_counter() - started) * 1000, 1)}
+    if os.getenv("KNOWLEDGE_BACKEND", "local") == "foundry-iq":
+        return {"results": search_foundry_iq(query), "backend": "foundry-iq",
                 "elapsed_ms": round((time.perf_counter() - started) * 1000, 1)}
     terms = set(_norm(query))
     scored = []
@@ -117,6 +151,13 @@ def get_model():
         return LiteLlm(model=f"bedrock/converse/{os.getenv('BEDROCK_MODEL_MAIN', 'eu.amazon.nova-2-lite-v1:0')}",
                        aws_region_name=os.getenv("AWS_REGION", "eu-central-1"),
                        **({"guardrailConfig": guard} if guard else {}))
+    if provider == "foundry":
+        # Module 6.4 : déploiement Foundry via LiteLLM, jeton Entra de l'identité de l'agent (renouvelé par appel).
+        from google.adk.models.lite_llm import LiteLlm
+        from shopassist_domain import foundry
+        return LiteLlm(model=f"azure/{foundry.deployment('main')}",
+                       api_base=foundry.openai_base_url().removesuffix("/openai/v1"),
+                       api_version="2025-04-01-preview", azure_ad_token_provider=foundry.token)
     raise ValueError(f"LLM_PROVIDER non géré par l'agent Connaissance : {provider}")
 
 
@@ -126,6 +167,9 @@ def model_name() -> str:
         return os.getenv("BEDROCK_MODEL_MAIN", "eu.amazon.nova-2-lite-v1:0")
     if provider == "gemini":
         return os.getenv("GEMINI_MODEL_MAIN", "gemini-2.5-pro")
+    if provider == "foundry":
+        from shopassist_domain import foundry
+        return foundry.deployment("main")
     return "fake-knowledge"
 
 

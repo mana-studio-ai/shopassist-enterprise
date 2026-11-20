@@ -95,12 +95,26 @@ def route_with_bedrock(question: str) -> tuple[Intent | None, str, dict]:
     return (word.group() if word else None), model, usage   # type: ignore[return-value]
 
 
+def route_with_foundry(question: str) -> tuple[Intent | None, str, dict]:
+    """Routage par le petit modèle Foundry (module 6, chat-small-eu) : jeton Entra de l'identité de l'agent.
+
+    Si le guardrail du déploiement bloque la demande (Prompt Shields…), aucun agent n'est appelé."""
+    from shopassist_domain import foundry
+    try:
+        r = foundry.chat([{"role": "system", "content": ROUTER_PROMPT}, {"role": "user", "content": question}],
+                         kind="small", max_tokens=10, reasoning_effort="none")
+    except foundry.ContentFiltered as blocked:
+        return "blocked", foundry.deployment("small"), {"inputTokens": 0, "outputTokens": 0, "filters": blocked.filters}
+    word = re.search(r"orders|knowledge|refund|analyst", r["text"].lower())
+    return (word.group() if word else None), r["model"], r["usage"]   # type: ignore[return-value]
+
+
 async def route(state: State) -> dict:
     step: dict = {"step": "route"}
     intent: Intent | None = None
-    if os.getenv("LLM_PROVIDER", "fake") == "bedrock":
+    if router := {"bedrock": route_with_bedrock, "foundry": route_with_foundry}.get(os.getenv("LLM_PROVIDER", "fake")):
         try:
-            intent, model, usage = await asyncio.to_thread(route_with_bedrock, state["question"])
+            intent, model, usage = await asyncio.to_thread(router, state["question"])
             step.update(model=model, tokens=usage, cost_eur=cost_eur(model, usage))
         except Exception as exc:  # modèle indisponible : on garde le service avec les règles
             log.warning("Routage par le modèle impossible, repli sur les règles : %s", exc)
@@ -110,8 +124,11 @@ async def route(state: State) -> dict:
         step["method"] = "règles"
     step["intent"] = intent
     if intent == "blocked":
-        return {"intent": intent, "answer": GUARDRAIL_MESSAGE,
-                "trace": [step, {"step": "guardrail", "action": "blocked", "guardrail": os.getenv("GUARDRAIL_ID")}]}
+        filters = (step.get("tokens") or {}).pop("filters", None)
+        guard = {"step": "guardrail", "action": "blocked", "guardrail": os.getenv("GUARDRAIL_ID")}
+        if filters:
+            guard["filters"] = filters
+        return {"intent": intent, "answer": GUARDRAIL_MESSAGE, "trace": [step, guard]}
     trace, known = [step], []
     if memory.memory_id():
         counts: dict[str, int] = {}

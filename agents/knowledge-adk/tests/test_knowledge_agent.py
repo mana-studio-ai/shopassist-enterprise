@@ -89,3 +89,20 @@ def test_recherche_dans_la_knowledge_base(monkeypatch):
                                "text": "Vous disposez de 30 jours pour retourner un article.", "score": 0.812}]
     monkeypatch.setenv("KNOWLEDGE_BACKEND", "local")
     assert any(r["source"] == "politique-retour.md" for r in agent.search_knowledge("politique de retour")["results"])
+
+
+def test_recherche_foundry_iq(monkeypatch):
+    import json
+    from knowledge_agent.agent import search_foundry_iq
+    monkeypatch.setenv("SEARCH_ENDPOINT", "https://search.example")
+    seen = {}
+
+    def post(url, body):
+        seen["url"] = url
+        return {"response": [{"content": [{"text": json.dumps([{"ref_id": 0, "title": "Politique de retour",
+                                                                "content": "30 jours après la livraison."}])}]}],
+                "references": [{"id": "0", "docKey": "politique-retour", "rerankerScore": 3.2}]}
+    out = search_foundry_iq("délai de retour", post=post)
+    assert seen["url"].startswith("https://search.example/knowledgebases('shopassist-kb')/retrieve")
+    assert out == [{"source": "politique-retour.md", "section": "Politique de retour",
+                    "text": "30 jours après la livraison.", "score": 3.2}]

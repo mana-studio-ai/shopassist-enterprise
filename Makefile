@@ -9,7 +9,7 @@ test: test-mcp test-orders test-refund test-knowledge test-analyst test-orchestr
 # Les tests n'appellent jamais un cloud, même si le shell ou .env définit LLM_PROVIDER=bedrock (pile Docker).
 test test-mcp test-orders test-refund test-knowledge test-analyst test-orchestrator test-api: export LLM_PROVIDER := fake
 # Ni les ressources AWS branchées par .env (mémoire, Code Interpreter, garde-fou, passerelle, orchestrateur distant).
-CLOUD_VARS = AGENTCORE_MEMORY_ID CODE_INTERPRETER_ID GUARDRAIL_ID GUARDRAIL_VERSION KNOWLEDGE_BACKEND TOOLS_GATEWAY_URL \
+CLOUD_VARS = AGENTCORE_TARGET AGENTCORE_MEMORY_ID CODE_INTERPRETER_ID GUARDRAIL_ID GUARDRAIL_VERSION KNOWLEDGE_BACKEND TOOLS_GATEWAY_URL \
              TOOLS_GATEWAY_TARGET GATEWAY_CLIENT_SECRET_NAME ORCHESTRATOR_URL ORCHESTRATOR_TOKEN KEY_VAULT_URL
 PYTEST = env $(foreach v,$(CLOUD_VARS),-u $(v)) .venv/bin/python -m pytest -q
 test-mcp:             ## Serveur MCP Commandes
