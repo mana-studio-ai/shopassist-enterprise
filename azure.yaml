@@ -8,7 +8,8 @@
 # Chaque service a donc project: . et des chemins Dockerfile/contexte relatifs à la racine ; Dockerfile.orchestrator et
 # les fichiers propres à azd restent dans infra/azure-agents (infra.path), séparés des modules Terraform d'infra/.
 #
-# Règles de la plateforme : port 8088 (variable PORT), GET /readiness, préfixes FOUNDRY_ et AGENT_ réservés
+# Règles de la plateforme : port 8088, GET /readiness ; PORT et les préfixes FOUNDRY_ et AGENT_ sont réservés (refusés
+# dans env, erreur 400 invalid_payload) : le port 8088 est donc fixé à la construction de l'image (buildArgs PORT=8088)
 # (FOUNDRY_PROJECT_ENDPOINT est injecté), seuls les en-têtes x-client-* traversent la passerelle. Chaque agent reçoit
 # sa propre identité Entra ; les appels aux modèles du projet ne demandent aucun rôle supplémentaire.
 name: shopassist-agents
@@ -35,7 +36,6 @@ services:
       - protocol: invocations
         version: 2.0.0
     env: &common
-      PORT: "8088"
       CLOUD: azure
       LLM_PROVIDER: foundry
       CHAT_MAIN_DEPLOYMENT: chat-main-eu
@@ -49,7 +49,7 @@ services:
     description: Agent Commandes (Strands) - statut des commandes, suivi des colis, stock
     project: .
     language: docker
-    docker: { path: agents/orders-strands/Dockerfile, context: . }
+    docker: { path: agents/orders-strands/Dockerfile, context: ., buildArgs: ["PORT=8088"] }
     uses: [ai-project]
     protocols:
       - protocol: a2a
@@ -70,7 +70,7 @@ services:
     description: Agent Connaissance (Google ADK) - politiques et fiches produits, avec citations
     project: .
     language: docker
-    docker: { path: agents/knowledge-adk/Dockerfile, context: . }
+    docker: { path: agents/knowledge-adk/Dockerfile, context: ., buildArgs: ["PORT=8088"] }
     uses: [ai-project]
     protocols:
       - protocol: a2a
@@ -93,7 +93,7 @@ services:
     description: Agent Remboursement (Agent Framework) - instruction des demandes et règles métier
     project: .
     language: docker
-    docker: { path: agents/refund-maf/Dockerfile, context: ., buildArgs: ["EXTRAS=observability,foundry"] }
+    docker: { path: agents/refund-maf/Dockerfile, context: ., buildArgs: ["EXTRAS=observability,foundry", "PORT=8088"] }
     uses: [ai-project]
     protocols:
       - protocol: a2a
@@ -114,7 +114,7 @@ services:
     description: Agent Analyste (LangGraph) - rapports pour les opérateurs, calcul en bac à sable
     project: .
     language: docker
-    docker: { path: agents/analyst/Dockerfile, context: . }
+    docker: { path: agents/analyst/Dockerfile, context: ., buildArgs: ["PORT=8088"] }
     uses: [ai-project]
     protocols:
       - protocol: a2a
