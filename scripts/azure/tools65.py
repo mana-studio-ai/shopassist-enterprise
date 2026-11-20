@@ -68,6 +68,15 @@ def image_tag() -> str:
     return res.stdout.strip() or "dev"
 
 
+def ensure_env() -> None:
+    """Environnement Container Apps partagé (MCP en 6.5, API en 6.7), en consommation : 0 € à zéro réplique."""
+    if az("containerapp", "env", "show", "-n", ENV_NAME, "-g", RG, check=False):
+        say(f"= Environnement Container Apps {ENV_NAME} (consommation) : déjà en place")
+    else:
+        az("containerapp", "env", "create", "-n", ENV_NAME, "-g", RG, "-l", LOCATION, "--logs-destination", "none")
+        say(f"+ Environnement Container Apps {ENV_NAME} (consommation, 0 € à zéro réplique)")
+
+
 # --- Inscription d'application Entra (audience du serveur MCP) --------------------------------------------------
 def app_registration() -> tuple[str, str]:
     """(appId, URI d'identifiant) de l'inscription shopassist-orders-mcp, créée au besoin (jetons v2)."""
@@ -120,11 +129,7 @@ def mcp_deploy(_a) -> None:
         raise SystemExit(mask((res.stderr.strip().splitlines() or ["échec de la construction"])[-1]))
     say(f"+ Image {MCP_IMAGE}:{tag}")
 
-    if az("containerapp", "env", "show", "-n", ENV_NAME, "-g", RG, check=False):
-        say(f"= Environnement Container Apps {ENV_NAME} (consommation) : déjà en place")
-    else:
-        az("containerapp", "env", "create", "-n", ENV_NAME, "-g", RG, "-l", LOCATION, "--logs-destination", "none")
-        say(f"+ Environnement Container Apps {ENV_NAME} (consommation, 0 € à zéro réplique)")
+    ensure_env()
 
     env_vars = ["STRICT_IDENTITY=true", "TRUST_AUTHENTICATED_CALLER=true", "MCP_ALLOWED_HOSTS=*"]
     if az("containerapp", "show", "-n", MCP_APP, "-g", RG, check=False):
