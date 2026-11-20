@@ -293,8 +293,21 @@ azure-toolbox:        ## 6.5 Connexions MCP et AI Search, toolbox shopassist-too
 azure-monitoring:     ## 6.5 Log Analytics + Application Insights, reliés au projet au prochain azure-agents-up (onglet Traces)
 	$(TOOLS65) monitoring
 
-azure-push-api:       ## Image de l'API dans le registre créé par azd
-	acr=$$(az acr list -g $(AZURE_RG) --query [0].name -o tsv); az acr build -r $$acr -t shopassist-api:$(TAG) -f api/Dockerfile .
+APP67 = @AZURE_RG=$(AZURE_RG) $(PY) scripts/azure/app67.py
+azure-push-api:       ## 6.7 Image de l'API construite dans le registre créé par azd (ACR Tasks)
+	$(APP67) push-api
+
+azure-api:            ## 6.7 Container App shopassist-api (identité managée, Foundry Agent Consumer, 0 réplique au repos)
+	$(APP67) api
+
+azure-api-health:     ## 6.7 GET /health de l'API déployée (adresse abrégée)
+	$(APP67) api-health
+
+azure-console:        ## 6.8 Build de la Console, Static Web App Free, publication, CORS de l'API restreint
+	$(APP67) console
+
+azure-scenarios:      ## 6.8 Les scénarios de recette contre l'API Azure déployée (make scenarios BACKEND=azure)
+	$(APP67) scenarios
 
 # USER vaut par défaut le nom de connexion du poste : seuls les clients de démonstration sont acceptés (sinon sarah).
 DEMO_USER = $(if $(filter sarah karim lea thomas,$(USER)),$(USER),sarah)

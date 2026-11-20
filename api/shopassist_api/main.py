@@ -51,6 +51,7 @@ class RemoteOrchestrator:
     Activé par ORCHESTRATOR_URL. Sans cette variable, l'API embarque le graphe (développement, tests). Cf. ADR 0002.
     Sur AgentCore : ORCHESTRATOR_URL=agentcore://orchestrator (aucun ARN dans la configuration), appel signé en SigV4
     avec le rôle de l'API (tâche ECS, module 4.9) ou la session du poste (make aws-tunnel, module 4.7).
+    Sur Foundry : ORCHESTRATOR_URL=…/agents/orchestrator/endpoint/protocols/invocations?api-version=v1, jeton Entra.
     """
 
     def __init__(self, url: str, token: str | None, transport: httpx.AsyncBaseTransport | None = None,
@@ -71,6 +72,11 @@ class RemoteOrchestrator:
                     raise HTTPException(401, "Connexion requise : jeton du client absent (Authorization: Bearer).")
                 return url, {**headers, "Authorization": f"Bearer {bearer}"}, None
             return url, headers, agentcore.sigv4_auth(httpx.Auth)()
+        if "/endpoint/protocols/invocations" in self.url:
+            # Hosted agent Foundry (module 6.7) : point d'accès invocations du projet, jeton Entra de l'identité
+            # managée de l'API (rôle Foundry Agent Consumer sur le projet). Le fil suit thread_id dans le corps.
+            from shopassist_domain import foundry
+            return self.url, {}, foundry.entra_auth(httpx.Auth, foundry.AI_SCOPE)()
         return f"{self.url}/invocations", ({"Authorization": f"Bearer {self.token}"} if self.token else {}), None
 
     async def ainvoke(self, payload, cfg: dict) -> dict:

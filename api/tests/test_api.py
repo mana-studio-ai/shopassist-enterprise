@@ -192,3 +192,27 @@ def test_orchestrateur_jwt_transmet_le_jeton(client, monkeypatch):
     assert client.post("/chat/sync", json={"customer_id": "C001", "message": "?"}).status_code == 401
     r = client.post("/chat/sync", json={"customer_id": "C001", "message": "?"}, headers={"Authorization": "Bearer abc"})
     assert r.status_code == 200 and seen == ["Bearer abc"]
+
+
+def test_orchestrateur_foundry_jeton_entra(monkeypatch):
+    """Module 6.7 : l'API appelle le hosted agent orchestrateur avec le jeton Entra de son identité managée."""
+    import asyncio
+
+    import httpx as hx
+    from shopassist_api import main
+    from shopassist_domain import foundry
+    monkeypatch.setattr(foundry, "token", lambda scope=None: f"jeton:{scope}")
+    seen = {}
+
+    def handler(request: hx.Request):
+        seen["url"], seen["auth"] = str(request.url), request.headers.get("authorization")
+        seen["body"] = request.read()
+        return hx.Response(200, json={"intent": "orders", "answer": "Livrée", "trace": []})
+
+    url = "https://x.services.ai.azure.com/api/projects/p/agents/orchestrator/endpoint/protocols/invocations?api-version=v1"
+    remote = main.RemoteOrchestrator(url, None, hx.MockTransport(handler))
+    out = asyncio.run(remote.ainvoke({"customer_id": "C001", "question": "Où est CMD-100001 ?"},
+                                     {"configurable": {"thread_id": "t1"}}))
+    assert out["answer"] == "Livrée"
+    assert seen["url"] == url and seen["auth"] == "Bearer jeton:https://ai.azure.com/.default"
+    assert b'"thread_id":"t1"' in seen["body"].replace(b" ", b"")
