@@ -296,8 +296,20 @@ azure-monitoring:     ## 6.5 Log Analytics + Application Insights, reliés au pr
 azure-push-api:       ## Image de l'API dans le registre créé par azd
 	acr=$$(az acr list -g $(AZURE_RG) --query [0].name -o tsv); az acr build -r $$acr -t shopassist-api:$(TAG) -f api/Dockerfile .
 
-azure-chat:           ## Client terminal pour tester la mémoire : make azure-chat USER=sarah
-	$(OPS) --backend azure chat --user $(USER)
+# USER vaut par défaut le nom de connexion du poste : seuls les clients de démonstration sont acceptés (sinon sarah).
+DEMO_USER = $(if $(filter sarah karim lea thomas,$(USER)),$(USER),sarah)
+MEMORY66 = @AZURE_RG=$(AZURE_RG) $(PY) scripts/azure/memory66.py
+azure-memory:         ## 6.6 Magasin Foundry Memory shopassist-memory (préversion), relié à l'orchestrateur au prochain déploiement
+	$(MEMORY66) create
+
+azure-chat:           ## 6.6 Client terminal, nouvelle session à chaque lancement : make azure-chat USER=sarah
+	$(MEMORY66) chat --user $(DEMO_USER)
+
+azure-memories:       ## 6.6 Souvenirs retenus pour un client : make azure-memories USER=sarah
+	$(MEMORY66) list --user $(DEMO_USER)
+
+azure-memory-reset:   ## 6.6 Efface la mémoire d'un client (avant une prise) : make azure-memory-reset USER=sarah
+	$(MEMORY66) reset --user $(DEMO_USER)
 
 azure-flood:          ## Envoie des requêtes en boucle pour dépasser le quota APIM : make azure-flood AGENT=analyst
 	$(OPS) --backend azure flood --agent $(AGENT)

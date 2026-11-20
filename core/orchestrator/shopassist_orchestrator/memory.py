@@ -1,4 +1,5 @@
-"""Mémoire AgentCore de l'orchestrateur (module 4.7), active si AGENTCORE_MEMORY_ID est défini.
+"""Mémoire de l'orchestrateur : AgentCore (module 4.7, AGENTCORE_MEMORY_ID) ou Foundry Memory (module 6.6,
+MEMORY_STORE_NAME, préversion 2025-11-15-preview ; une portée par client, extraction asynchrone par Foundry).
 
 - Début de tour : `retrieve` cherche, pour ce client (actorId), les préférences et les faits extraits des conversations
   précédentes (stratégies User preferences et Semantic), et les joint à la question transmise à l'agent.
@@ -20,8 +21,31 @@ NAMESPACES = {"preferences": "/customers/{actor}/preferences", "facts": "/custom
 _SAFE_ID = re.compile(r"[^a-zA-Z0-9_-]")
 
 
+FOUNDRY_MEMORY_API = "2025-11-15-preview"
+
+
 def memory_id() -> str | None:
-    return os.getenv("AGENTCORE_MEMORY_ID") or None
+    return os.getenv("AGENTCORE_MEMORY_ID") or os.getenv("MEMORY_STORE_NAME") or None
+
+
+def foundry_store() -> str | None:
+    """Magasin Foundry Memory (le préfixe FOUNDRY_ est réservé aux hosted agents, d'où MEMORY_STORE_NAME)."""
+    return None if os.getenv("AGENTCORE_MEMORY_ID") else (os.getenv("MEMORY_STORE_NAME") or None)
+
+
+def _foundry(action: str, body: dict, timeout: float = 20) -> dict:
+    import httpx
+    from shopassist_domain import foundry
+    url = (f"{os.environ['FOUNDRY_PROJECT_ENDPOINT'].rstrip('/')}/memory_stores/{foundry_store()}:{action}"
+           f"?api-version={FOUNDRY_MEMORY_API}")
+    r = httpx.post(url, json=body, timeout=timeout,
+                   headers={"Authorization": f"Bearer {foundry.token(foundry.AI_SCOPE)}"})
+    r.raise_for_status()
+    return r.json() if r.content else {}
+
+
+def _user_item(text: str) -> dict:
+    return {"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]}
 
 
 def _client():
@@ -47,6 +71,8 @@ def retrieve(customer_id: str, question: str, client=None, counts: dict | None =
     mid = memory_id()
     if not mid:
         return []
+    if foundry_store():
+        return _foundry_retrieve(customer_id, question, counts)
     client = client or _client()
     found: list[str] = []
     for kind, template in NAMESPACES.items():
@@ -58,6 +84,22 @@ def retrieve(customer_id: str, question: str, client=None, counts: dict | None =
                 found.append(text)
                 if counts is not None:
                     counts[kind] = counts.get(kind, 0) + 1
+    return found
+
+
+def _foundry_retrieve(customer_id: str, question: str, counts: dict | None) -> list[str]:
+    """Foundry Memory : souvenirs de la portée du client pertinents pour la question (profil et résumés)."""
+    r = _foundry("search_memories", {"scope": _id(customer_id), "items": [_user_item(question)],
+                                     "options": {"max_memories": 5}})
+    found: list[str] = []
+    for m in r.get("memories", []):
+        item = m.get("memory_item") or {}
+        text = str(item.get("content") or "").strip()
+        if text and text not in found and usable(text, _id(customer_id)):
+            found.append(text)
+            if counts is not None:
+                kind = "preferences" if "profile" in str(item.get("kind", "")).lower() else "facts"
+                counts[kind] = counts.get(kind, 0) + 1
     return found
 
 
@@ -86,6 +128,9 @@ def store(customer_id: str, session_id: str, question: str, client=None) -> bool
     mid = memory_id()
     if not mid or not question:
         return False
+    if foundry_store():                      # extraction asynchrone par Foundry (environ une minute)
+        _foundry("update_memories", {"scope": _id(customer_id), "items": [_user_item(question)], "update_delay": 0})
+        return True
     client = client or _client()
     client.create_event(memoryId=mid, actorId=_id(customer_id), sessionId=_id(session_id),
                         eventTimestamp=datetime.now(timezone.utc),
@@ -98,5 +143,5 @@ def safe(fn, *args, default=None):
     try:
         return fn(*args)
     except Exception as exc:
-        log.warning("Mémoire AgentCore indisponible : %s", str(exc)[:300])
+        log.warning("Mémoire indisponible : %s", str(exc)[:300])
         return default
