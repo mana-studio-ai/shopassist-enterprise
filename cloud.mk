@@ -247,8 +247,14 @@ DEPLOYMENT ?= chat-main-eu
 azure-guardrail-test: ## 6.2 Injection directe, injection indirecte, numéro de carte, question normale : make azure-guardrail-test [DEPLOYMENT=…]
 	$(MANUAL6) guardrail-test --deployment $(DEPLOYMENT)
 
-azure-kb-upload:      ## Compte de stockage + conteneur knowledge, envoi des 12 documents
-	scripts/cloud/azure-kb-upload.sh
+azure-kb-upload:      ## 6.3 Service AI Search Free, index shopassist-docs, envoi des 12 documents (authentification Entra)
+	$(MANUAL6) kb-upload
+
+azure-kb-create:      ## 6.3 Foundry IQ : source de connaissances + base shopassist-kb (effort minimal)
+	$(MANUAL6) kb-create
+
+azure-kb-ask:         ## 6.3 Question à la base : make azure-kb-ask Q="…" (réponse, citations, activité)
+	$(MANUAL6) kb-ask "$(Q)"
 
 azure-mcp-deploy:     ## Serveur MCP Commandes sur Container Apps (ingress interne)
 	az containerapp up -n orders-mcp -g $(AZURE_RG) -l $(AZURE_LOCATION) --source mcp-servers/orders --ingress internal --target-port 8100 \

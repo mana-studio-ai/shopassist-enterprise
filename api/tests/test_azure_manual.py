@@ -1,5 +1,6 @@
 """Formateurs de sortie de la version manuelle Azure (scripts/azure/manual6.py) : rien d'identifiant à l'écran."""
 import importlib.util
+import json
 from pathlib import Path
 
 _spec = importlib.util.spec_from_file_location("manual6", Path(__file__).parents[2] / "scripts/azure/manual6.py")
@@ -55,3 +56,23 @@ def test_guardrail_controles_et_liste():
     import re
     assert re.search(manual6.CARD_REGEX, "ma carte 4970 1012 3456 7890 merci")
     assert not re.search(manual6.CARD_REGEX, "commande CMD-1001 du 12/11")
+
+
+def test_resume_retrieve_foundry_iq():
+    res = {"response": [{"content": [{"type": "text", "text": json.dumps([
+        {"ref_id": 0, "title": "Retard de livraison", "content": "Au-delà de 5 jours…"},
+        {"ref_id": 1, "title": "Remboursement", "content": "Sous 14 jours…"}])}]}],
+        "references": [{"id": "0", "docKey": "retard-livraison", "rerankerScore": 3.07},
+                       {"id": "1", "docKey": "remboursement", "rerankerScore": 2.41}],
+        "activity": [{"type": "searchIndex", "count": 3, "elapsedMs": 31,
+                      "searchIndexArguments": {"search": "colis en retard"}},
+                     {"type": "agenticReasoning", "reasoningTokens": 0}]}
+    extracts, activity = manual6.kb_summary(res)
+    assert [(e["title"], e["source"], e["score"]) for e in extracts] == [
+        ("Retard de livraison", "retard-livraison", 3.07), ("Remboursement", "remboursement", 2.41)]
+    assert activity == ["recherche « colis en retard » : 3 résultats, 31 ms"]
+
+
+def test_documents_de_la_base():
+    docs = manual6.read_docs()
+    assert len(docs) == 12 and docs[0]["id"] == "contact" and docs[0]["title"]
