@@ -118,3 +118,16 @@ def test_orchestrateur_corps_texte(monkeypatch):
                     headers={"x-client-customer-id": "C001"}))
     assert resp.json()["output"][0]["content"][0]["text"] == "C001:Bonjour"
     assert resp.json()["conversation"] == {"id": "conv1"}
+
+
+def test_toolbox_nom_des_outils_et_controle_du_client():
+    from shopassist_domain import foundry
+    assert foundry.is_toolbox_url("https://x.services.ai.azure.com/api/projects/p/toolboxes/shopassist-tools/mcp?api-version=v1")
+    assert not foundry.is_toolbox_url("http://localhost:8100/mcp") and not foundry.is_toolbox_url("")
+    names = ["orders-mcp.get_order_status", "orders-mcp.get_tracking", "shopassist-search.search"]
+    assert foundry.toolbox_tool(names, "get_tracking") == "orders-mcp.get_tracking"
+    assert foundry.toolbox_tool(names, "inconnu") == "inconnu"
+    assert foundry.caller_check({"customer_id": "C001", "order_id": "CMD-1"}, "C001") is None
+    assert foundry.caller_check({"customer_id": "C002"}, "C001") == foundry.OWN_CUSTOMER_ONLY
+    assert foundry.caller_check({"customer_id": "C001"}, None) == foundry.NO_CUSTOMER
+    assert foundry.caller_check({"sku": "CASQ-200"}, None) is None          # outil sans client (stock)

@@ -280,9 +280,18 @@ azure-agents-deploy:  ## 6.4 💶 azd deploy (images et nouvelles versions des a
 azure-agent-ask:      ## 6.4 Question à un hosted agent : make azure-agent-ask AGENT=refund Q="…" [CUSTOMER=C001]
 	$(MANUAL6) agent-ask $(AGENT) "$(Q)" --customer $(CUSTOMER)
 
-azure-mcp-deploy:     ## Serveur MCP Commandes sur Container Apps (ingress interne)
-	az containerapp up -n orders-mcp -g $(AZURE_RG) -l $(AZURE_LOCATION) --source mcp-servers/orders --ingress internal --target-port 8100 \
-	  --env-vars STRICT_IDENTITY=true
+TOOLS65 = @AZURE_RG=$(AZURE_RG) $(PY) scripts/azure/tools65.py
+azure-mcp-deploy:     ## 6.5 Serveur MCP Commandes sur Container Apps (ingress externe, jeton Entra du projet obligatoire)
+	$(TOOLS65) mcp-deploy
+
+azure-mcp-check:      ## 6.5 Appel anonyme du serveur MCP : 401 attendu
+	$(TOOLS65) mcp-check
+
+azure-toolbox:        ## 6.5 Connexions MCP et AI Search, toolbox shopassist-tools (azd ai connection / azd ai toolbox)
+	$(TOOLS65) toolbox
+
+azure-monitoring:     ## 6.5 Log Analytics + Application Insights, reliés au projet au prochain azure-agents-up (onglet Traces)
+	$(TOOLS65) monitoring
 
 azure-push-api:       ## Image de l'API dans le registre créé par azd
 	acr=$$(az acr list -g $(AZURE_RG) --query [0].name -o tsv); az acr build -r $$acr -t shopassist-api:$(TAG) -f api/Dockerfile .

@@ -98,3 +98,32 @@ async def test_http_identite_respectee(http_url):
     assert "livrée" in ok
     refus = await _call(http_url, "C001", "get_order_status", {"customer_id": "C002", "order_id": "CMD-100003"})
     assert "Accès refusé" in refus
+
+
+# --- Azure 6.5 : appelant Entra de confiance (toolbox Foundry derrière l'authentification Container Apps) --------
+
+async def _call_middleware(headers: dict, trust: bool, monkeypatch) -> str | None:
+    """Client authentifié vu par un outil, selon les en-têtes reçus et TRUST_AUTHENTICATED_CALLER."""
+    monkeypatch.setattr(server, "TRUST_CALLER", trust)
+    seen = {}
+
+    async def inner(scope, receive, send):
+        seen["caller"] = server.caller_for("C001")
+
+    mw = server.IdentityMiddleware(inner)
+    await mw({"type": "http", "headers": [(k.encode(), v.encode()) for k, v in headers.items()]}, None, None)
+    return seen["caller"]
+
+
+async def test_appelant_entra_de_confiance_designe_le_client(monkeypatch):
+    assert await _call_middleware({"x-ms-client-principal-id": "projet"}, True, monkeypatch) == "C001"
+
+
+async def test_sans_authentification_container_apps_pas_de_confiance(monkeypatch):
+    assert await _call_middleware({}, True, monkeypatch) is None                      # pas d'en-tête Easy Auth
+    assert await _call_middleware({"x-ms-client-principal-id": "projet"}, False, monkeypatch) is None   # désactivé
+
+
+async def test_en_tete_client_prioritaire(monkeypatch):
+    seen = await _call_middleware({"x-ms-client-principal-id": "projet", "x-customer-id": "C002"}, True, monkeypatch)
+    assert seen == "C002"                         # l'en-tête relayé l'emporte : le contrôle strict s'applique
