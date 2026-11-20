@@ -41,7 +41,13 @@ def call(method: str, path: str, body: dict | None = None, ok404: bool = False, 
     if ok404 and r.status_code == 404:
         return None
     if r.status_code >= 400:
-        raise SystemExit(f"Foundry Memory {r.status_code} : {manual6.mask(r.text[:300])}")
+        try:
+            err = r.json()
+            detail = (err.get("error") or {}).get("message") if isinstance(err.get("error"), dict) else None
+            detail = detail or err.get("detail") or err.get("title") or ""
+        except ValueError:
+            detail = r.text[:200]
+        raise SystemExit(f"Foundry Memory {r.status_code} : {manual6.mask(str(detail))[:200]}")   # sans traceId
     return r.json() if r.content else {}
 
 
@@ -54,8 +60,9 @@ def create(_a) -> None:
             "definition": {"kind": "default", "chat_model": "chat-small-eu", "embedding_model": "embed-eu",
                            "options": {"user_profile_enabled": True, "chat_summary_enabled": True,
                                        "default_ttl_seconds": 2592000,
-                                       "user_profile_details": "Préférences de livraison et de contact du client. "
-                                       "Ne jamais retenir de décision de remboursement, de droit ni de donnée bancaire."}}})
+                                       "user_profile_details": "Rédige chaque souvenir en français, en une phrase "
+                                       "courte. Retiens les préférences de livraison et de contact du client. Ne retiens "
+                                       "jamais de décision de remboursement, de droit ni de donnée bancaire."}}})
         say(f"+ Magasin de mémoire {STORE} : profil client et résumés, chat-small-eu + embed-eu, 30 jours")
     # Extraction des souvenirs par l'identité managée du projet (prérequis documenté : Foundry User sur la ressource)
     account = az("cognitiveservices", "account", "show", "-n", ACCOUNT, "-g", RG, "--query", "id")
@@ -71,12 +78,13 @@ def create(_a) -> None:
 
 def memories(a) -> None:
     cid, name = customer(a.user)
-    data = call("get", f"/memory_stores/{STORE}/items:list", params={"scope": cid}) or {}
+    data = call("post", f"/memory_stores/{STORE}/items:list", {"scope": cid}) or {}   # POST + corps JSON (415 en GET)
     items = data.get("data") or data.get("value") or data.get("items") or []
     say(f"Mémoire de {name} ({cid}) : {len(items)} souvenir{'s' if len(items) > 1 else ''}")
     for it in items[:10]:
         item = it.get("memory_item") or it
-        kind = str(item.get("kind") or "").replace("_", " ") or "souvenir"
+        kind = {"user_profile": "profil", "chat_summary": "résumé", "procedural": "procédure"}.get(
+            str(item.get("kind") or ""), "souvenir")
         for i, line in enumerate(textwrap.wrap(str(item.get("content", "")), 80) or [""]):
             say(f"  {kind[:14]:<14}  {line}" if i == 0 else f"  {'':<14}  {line}")
 
@@ -98,7 +106,10 @@ def chat(a) -> None:
         try:
             msg = input("> ").strip()
         except EOFError:
+            print()
             break
+        if not sys.stdin.isatty():           # questions envoyées par un tube : on les réaffiche
+            print(msg)
         if msg in ("exit", "quit", ""):
             break
         token = az("account", "get-access-token", "--resource", "https://ai.azure.com", "--query", "accessToken")
