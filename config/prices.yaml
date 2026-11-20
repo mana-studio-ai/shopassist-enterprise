@@ -10,3 +10,8 @@ usd_eur: 0.86
 by_model:
   eu.amazon.nova-2-lite-v1:0: { in_usd: 0.429, out_usd: 3.597 }
   eu.amazon.nova-micro-v1:0:  { in_usd: 0.046, out_usd: 0.184 }
+  # Azure Foundry, Data Zone Standard UE (swedencentral), par million de tokens, relevés le 20/11/2026 avec l'API
+  # Retail Prices (prices.azure.com, compteurs « 5.5 ShortCo inp/opt Dz » et « 5.4 mini Inp/Opt Dz »).
+  # La clé est le nom du déploiement, renvoyé comme modèle par l'API OpenAI v1 de Foundry.
+  chat-main-eu:  { in_usd: 5.50, out_usd: 33.00 }
+  chat-small-eu: { in_usd: 0.825, out_usd: 4.95 }

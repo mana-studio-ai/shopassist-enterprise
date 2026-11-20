@@ -111,6 +111,7 @@ def safe_error(text: str, limit: int = 300) -> str:
 
 
 SigV4 = agentcore.sigv4_auth(httpx.Auth)
+AI_SCOPE = "https://ai.azure.com/.default"     # audience des points d'accès A2A des hosted agents Foundry
 
 
 def agent_http_client(url: str, customer_id: str, timeout_s: float, auth: str | None = None) -> tuple[str, httpx.AsyncClient]:
@@ -122,6 +123,10 @@ def agent_http_client(url: str, customer_id: str, timeout_s: float, auth: str | 
         if token := agentcore.user_token.get():     # jeton du client final (module 5.1), pour la passerelle
             headers[agentcore.USER_TOKEN_HEADER] = token
         return agentcore.resolve(url), httpx.AsyncClient(headers=headers, timeout=timeout_s, auth=SigV4())
+    if auth == "entra":       # hosted agent Foundry (module 6.5) : jeton Entra de l'identité de l'orchestrateur
+        from shopassist_domain import foundry
+        return url, httpx.AsyncClient(headers=headers, timeout=timeout_s,
+                                      auth=foundry.entra_auth(httpx.Auth, AI_SCOPE)())
     return url, httpx.AsyncClient(headers=headers, timeout=timeout_s)
 
 
@@ -142,12 +147,12 @@ async def call_agent(url: str, text: str, customer_id: str, timeout_s: float | N
     l'identité passe aussi dans l'en-tête X-Amzn-Bedrock-AgentCore-Runtime-Custom-Customer-Id (liste blanche).
     """
     started = time.perf_counter()
-    if timeout_s is None:     # AgentCore : le premier appel démarre une microVM (démarrage à froid de l'agent appelé)
-        timeout_s = 120.0 if (auth == "aws-sigv4" or agentcore.is_agentcore_url(url)) else 30.0
+    if timeout_s is None:     # AgentCore, Foundry : le premier appel démarre l'agent appelé (démarrage à froid)
+        timeout_s = 120.0 if (auth in ("aws-sigv4", "entra") or agentcore.is_agentcore_url(url)) else 30.0
     target, http = url, None
     try:
         target, http = agent_http_client(url, customer_id, timeout_s, auth)
-        client = await make_client(target, http, pin_url=target != url or auth == "aws-sigv4")
+        client = await make_client(target, http, pin_url=target != url or auth in ("aws-sigv4", "entra"))
         request = SendMessageRequest(message=new_text_message(text, role=Role.ROLE_USER))
         parts: list[str] = []
         data: dict = {}

@@ -36,6 +36,16 @@ def get_model():
         return BedrockModel(model_id=os.environ["BEDROCK_MODEL_MAIN"], region_name=os.getenv("AWS_REGION"),
                             **({"guardrail_id": guard["guardrailIdentifier"], "guardrail_version": guard["guardrailVersion"]}
                                if guard else {}))
+    if provider == "foundry":
+        # Module 6.4 : API OpenAI v1 de Foundry, jeton Entra de l'identité de l'agent (renouvelé à chaque requête).
+        import asyncio
+        from strands.models.openai import OpenAIModel
+        from shopassist_domain import foundry
+
+        async def entra_token() -> str:
+            return await asyncio.to_thread(foundry.token)
+        return OpenAIModel(client_args={"base_url": foundry.openai_base_url(), "api_key": entra_token},
+                           model_id=foundry.deployment("main"), params={"max_completion_tokens": 2000})
     raise ValueError(f"LLM_PROVIDER non géré par l'agent Commandes : {provider}")
 
 
@@ -51,7 +61,11 @@ def build_agent() -> Agent:
 
 
 def model_id() -> str:
-    return os.environ["BEDROCK_MODEL_MAIN"] if os.getenv("LLM_PROVIDER", "fake") == "bedrock" else "fake-orders"
+    provider = os.getenv("LLM_PROVIDER", "fake")
+    if provider == "foundry":
+        from shopassist_domain import foundry
+        return foundry.deployment("main")
+    return os.environ["BEDROCK_MODEL_MAIN"] if provider == "bedrock" else "fake-orders"
 
 
 def turn_usage(result) -> dict:
