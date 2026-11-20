@@ -1,0 +1,35 @@
+"""Formateurs de sortie de la version manuelle Azure (scripts/azure/manual6.py) : rien d'identifiant à l'écran."""
+import importlib.util
+from pathlib import Path
+
+_spec = importlib.util.spec_from_file_location("manual6", Path(__file__).parents[2] / "scripts/azure/manual6.py")
+manual6 = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(manual6)
+
+
+def test_masque_abonnement_guid_et_email():
+    line = ("/subscriptions/6046e3c0-246d-4707-a997-a599a46d8727/resourceGroups/rg objet "
+            "1b2c3d4e-0000-4000-8000-123456789abc par sarah.martin@example.com")
+    out = manual6.mask(line)
+    assert "6046e3c0" not in out and "123456789abc" not in out and "sarah.martin" not in out
+    assert out.startswith("/subscriptions/…/resourceGroups/rg") and "1b2c…" in out
+
+
+def test_tableau_des_deploiements_lisible():
+    deps = [
+        {"name": "chat-small-eu", "sku": {"name": "DataZoneStandard", "capacity": 100},
+         "properties": {"model": {"name": "gpt-5.4-mini", "version": "2026-03-17"},
+                        "raiPolicyName": "Microsoft.DefaultV2", "provisioningState": "Succeeded"}},
+        {"name": "chat-main", "sku": {"name": "GlobalStandard", "capacity": 50},
+         "properties": {"model": {"name": "gpt-5.5", "version": "2026-04-24"}, "provisioningState": "Creating"}},
+    ]
+    rows = manual6.deployment_rows(deps)
+    assert rows[0] == ["chat-main", "gpt-5.5 (2026-04-24)", "Global", "50 k", "—", "creating"]
+    assert rows[1][2:] == ["Data Zone UE", "100 k", "Microsoft.DefaultV2", "prêt"]
+    lines = manual6.table(rows, ["Déploiement", "Modèle", "Type", "Débit", "Guardrail", "État"])
+    assert len(lines) == 4 and all(len(line) <= 100 for line in lines)
+
+
+def test_modeles_du_cours_en_data_zone():
+    assert set(manual6.MODELS) == {"chat-main-eu", "chat-small-eu", "embed-eu"}
+    assert manual6.SKU == "DataZoneStandard"

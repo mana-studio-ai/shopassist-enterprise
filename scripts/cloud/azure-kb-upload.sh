@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Compte de stockage et conteneur « knowledge », envoi des 12 documents (module 6.4)
 set -euo pipefail
-RG="${AZURE_RG:-rg-shopassist}"; LOC="${AZURE_LOCATION:-swedencentral}"
+RG="${AZURE_RG:-rg-shopassist-dev}"; LOC="${AZURE_LOCATION:-swedencentral}"
 SA="shopassistkb$(az account show --query id -o tsv | sha1sum | cut -c1-6)"
 az storage account create -n "$SA" -g "$RG" -l "$LOC" --sku Standard_LRS --allow-blob-public-access false -o none
 az role assignment create --assignee "$(az ad signed-in-user show --query id -o tsv)" --role "Storage Blob Data Contributor" \
