@@ -1,5 +1,5 @@
 # Environnement Azure complet (module 7.6) : terraform init -backend-config=../../backend-azure.hcl
-# Les hosted agents sont ensuite déployés par azd (infra/azure-agents), qui lit les sorties ci-dessous.
+# Les hosted agents sont ensuite déployés par azd (azure.yaml à la racine), qui lit les sorties ci-dessous.
 
 provider "azurerm" {
   features {

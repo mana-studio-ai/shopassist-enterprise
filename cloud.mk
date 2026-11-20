@@ -256,7 +256,7 @@ azure-kb-create:      ## 6.3 Foundry IQ : source de connaissances + base shopass
 azure-kb-ask:         ## 6.3 Question à la base : make azure-kb-ask Q="…" (réponse, citations, activité)
 	$(MANUAL6) kb-ask "$(Q)"
 
-azure-agents-env:     ## 6.4 Environnement azd relié au projet Foundry existant (avant : cd infra/azure-agents && azd up)
+azure-agents-env:     ## 6.4 Environnement azd relié au projet Foundry existant (ensuite : azd up, depuis la racine)
 	$(MANUAL6) agents-env
 
 azure-agents:         ## 6.4 Hosted agents du projet : type, version, protocole, état, identité Entra (masquée)
@@ -321,7 +321,7 @@ mc-plan-summary:      ## Compte les ressources du plan par provider
 
 mc-deploy-apps:       ## Déploie les applications sur les trois clouds (agentcore, azd, adk + SDK)
 	cd infra/aws-agents && agentcore deploy
-	cd infra/azure-agents && azd deploy
+	azd deploy
 	$(MAKE) gcp-deploy-agents
 
 mc-chaos:             ## Panne simulée côté Azure : make mc-chaos TARGET=refund
@@ -421,7 +421,7 @@ deploy-aws:           ## Pousse les images et met à jour les runtimes AgentCore
 	cd infra/envs/aws && terraform init -backend-config=../../backend-aws.hcl -input=false >/dev/null && terraform apply -auto-approve -var image_tag=$(TAG) -target=module.agentcore -target=module.api
 
 deploy-azure:         ## Hosted agents (azd deploy) et API Container Apps
-	cd infra/azure-agents && azd deploy --environment $(STAGE)
+	azd deploy --environment $(STAGE)
 	$(MAKE) azure-push-api TAG=$(TAG)
 	az containerapp update -n api -g $(AZURE_RG) --image $$(az acr list -g $(AZURE_RG) --query [0].loginServer -o tsv)/shopassist-api:$(TAG) -o none
 

@@ -47,7 +47,7 @@ Ces éléments évoluent vite. Les commentaires `# à vérifier` dans le code si
 | Ressource `aws_ecs_express_gateway_service` | `infra/modules/aws/api_ecs_express` | Service récent, arguments susceptibles d'évoluer dans le provider |
 | Arguments des ressources `aws_bedrockagentcore_*` | `infra/modules/aws/agentcore` | Provider AWS 6.x, ressources AgentCore ajoutées récemment |
 | Format de `agentcore/agentcore.json` | `agentcore/` (racine du dépôt) | Suivre la version de la CLI : `agentcore build` valide le fichier et synthétise la pile (la 1.0.3 n'a pas de `agentcore validate`) |
-| Manifeste azd des hosted agents | `infra/azure-agents` | Extension `azure.ai.agents` en préversion |
+| Manifeste azd des hosted agents | `azure.yaml` (racine) + `infra/azure-agents` | Extension `azure.ai.agents` en préversion |
 | Versions d'API Foundry (`api-version`) | `infra/modules/azure/foundry`, `scripts/azure`, `scripts/ops.py` | Préversions datées |
 | `package_spec` de `google_vertex_ai_reasoning_engine` | `infra/modules/gcp/platform` | Nom historique conservé par le provider après le renommage en Agent Runtime |
 | Commandes `gcloud beta agent-platform` | `cloud.mk`, `scripts/cloud` | Groupe de commandes en bêta |

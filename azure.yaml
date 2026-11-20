@@ -1,8 +1,12 @@
 # Hosted agents Foundry de ShopAssist (module 6.4), format à fichier unique de l'extension azd azure.ai.agents
 # (≥ 1.0.0-beta.20, azd ≥ 1.37 ; relevé le 20/11/2026 avec azure.ai.agents 1.2.0). Les anciens agent.yaml sont abandonnés.
 #
-#   make azure-agents-env      # une fois : environnement azd relié au projet Foundry existant
-#   cd infra/azure-agents && azd up
+#   make azure-agents-env      # une fois : environnement azd relié au projet Foundry existant (.azure/, non versionné)
+#   azd up                     # depuis la racine du dépôt
+#
+# Emplacement : à la racine, car l'extension refuse tout chemin relatif contenant « .. » (azd 1.38, relevé le 20/11/2026).
+# Chaque service a donc project: . et des chemins Dockerfile/contexte relatifs à la racine ; Dockerfile.orchestrator et
+# les fichiers propres à azd restent dans infra/azure-agents (infra.path), séparés des modules Terraform d'infra/.
 #
 # Règles de la plateforme : port 8088 (variable PORT), GET /readiness, préfixes FOUNDRY_ et AGENT_ réservés
 # (FOUNDRY_PROJECT_ENDPOINT est injecté), seuls les en-têtes x-client-* traversent la passerelle. Chaque agent reçoit
@@ -11,6 +15,7 @@ name: shopassist-agents
 
 infra:
   provider: microsoft.foundry
+  path: infra/azure-agents
 
 services:
   ai-project:
@@ -22,9 +27,9 @@ services:
     kind: hosted
     name: orchestrator
     description: Orchestrateur LangGraph de ShopAssist (routage, validation humaine, appels A2A)
-    project: ../../core/orchestrator
+    project: .
     language: docker
-    docker: { path: ../../infra/azure-agents/Dockerfile.orchestrator, context: ../.. }
+    docker: { path: infra/azure-agents/Dockerfile.orchestrator, context: . }
     uses: [ai-project]
     protocols:
       - protocol: invocations
@@ -42,9 +47,9 @@ services:
     kind: hosted
     name: orders
     description: Agent Commandes (Strands) - statut des commandes, suivi des colis, stock
-    project: ../../agents/orders-strands
+    project: .
     language: docker
-    docker: { path: Dockerfile, context: ../.. }
+    docker: { path: agents/orders-strands/Dockerfile, context: . }
     uses: [ai-project]
     protocols:
       - protocol: a2a
@@ -63,9 +68,9 @@ services:
     kind: hosted
     name: knowledge
     description: Agent Connaissance (Google ADK) - politiques et fiches produits, avec citations
-    project: ../../agents/knowledge-adk
+    project: .
     language: docker
-    docker: { path: Dockerfile, context: ../.. }
+    docker: { path: agents/knowledge-adk/Dockerfile, context: . }
     uses: [ai-project]
     protocols:
       - protocol: a2a
@@ -86,9 +91,9 @@ services:
     kind: hosted
     name: refund
     description: Agent Remboursement (Agent Framework) - instruction des demandes et règles métier
-    project: ../../agents/refund-maf
+    project: .
     language: docker
-    docker: { path: Dockerfile, context: ../.., buildArgs: ["EXTRAS=observability,foundry"] }
+    docker: { path: agents/refund-maf/Dockerfile, context: ., buildArgs: ["EXTRAS=observability,foundry"] }
     uses: [ai-project]
     protocols:
       - protocol: a2a
@@ -107,9 +112,9 @@ services:
     kind: hosted
     name: analyst
     description: Agent Analyste (LangGraph) - rapports pour les opérateurs, calcul en bac à sable
-    project: ../../agents/analyst
+    project: .
     language: docker
-    docker: { path: Dockerfile, context: ../.. }
+    docker: { path: agents/analyst/Dockerfile, context: . }
     uses: [ai-project]
     protocols:
       - protocol: a2a
