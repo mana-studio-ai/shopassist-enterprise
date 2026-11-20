@@ -321,8 +321,8 @@ MEMORY66 = @AZURE_RG=$(AZURE_RG) $(PY) scripts/azure/memory66.py
 azure-memory:         ## 6.6 Magasin Foundry Memory shopassist-memory (préversion), relié à l'orchestrateur au prochain déploiement
 	$(MEMORY66) create
 
-azure-chat:           ## 6.6 Client terminal, nouvelle session à chaque lancement : make azure-chat USER=sarah
-	$(MEMORY66) chat --user $(DEMO_USER)
+azure-chat:           ## 6.6 Client terminal, nouvelle session à chaque lancement : make azure-chat USER=sarah [Q="…" : une question puis fin]
+	$(MEMORY66) chat --user $(DEMO_USER) $(if $(Q),--q "$(Q)")
 
 azure-memories:       ## 6.6 Souvenirs retenus pour un client : make azure-memories USER=sarah
 	$(MEMORY66) list --user $(DEMO_USER)
@@ -330,15 +330,79 @@ azure-memories:       ## 6.6 Souvenirs retenus pour un client : make azure-memor
 azure-memory-reset:   ## 6.6 Efface la mémoire d'un client (avant une prise) : make azure-memory-reset USER=sarah
 	$(MEMORY66) reset --user $(DEMO_USER)
 
+# --- Module 7 : Azure en production (scripts/azure/prod7.py) ----------------------------------------------
+PROD7 = @AZURE_RG=$(AZURE_RG) $(PY) scripts/azure/prod7.py
+COUNT ?= 15
+
+azure-rbac:           ## 7.1 Rôles réellement attribués, par identité Entra (agents, projet, API, MCP)
+	$(PROD7) rbac
+
+azure-rbac-check:     ## 7.1 Trois accès refusés : MCP sans jeton, MCP avec un jeton d'une autre audience, commande d'un autre client
+	$(PROD7) rbac-check
+
+azure-apim-up:        ## 7.2 💶 API Management Basic v2 (≈ 0,24 €/h) devant les modèles : identité managée, quota de jetons par agent
+	$(PROD7) apim-up
+
+azure-gateway-ask:    ## 7.2 Un appel par la passerelle IA : make azure-gateway-ask [AGENT=orders] [Q="…"]
+	$(PROD7) gateway-ask --agent $(if $(filter orchestrator,$(AGENT)),orders,$(AGENT)) $(if $(Q),"$(Q)")
+
+azure-gateway-flood:  ## 7.2 Appels en rafale jusqu'au 429 : make azure-gateway-flood [AGENT=analyst] [COUNT=15]
+	$(PROD7) gateway-flood --agent $(if $(filter orchestrator,$(AGENT)),analyst,$(AGENT)) --count $(COUNT)
+
+azure-apim-cost:      ## 7.2 Durée de vie de l'instance API Management et coût réel au tarif horaire
+	$(PROD7) apim-cost
+
+azure-apim-down:      ## 7.2 Supprime et purge l'instance API Management (fin de facturation)
+	$(PROD7) apim-down
+
+azure-kv-up:          ## 7.3 Key Vault Standard (RBAC), secret du transporteur lu dans .env (jamais affiché)
+	$(PROD7) kv-up
+
+azure-pe-up:          ## 7.3 💶 VNet, Private Endpoint du Key Vault (≈ 0,01 €/h) et zone DNS privée ; accès public coupé
+	$(PROD7) pe-up
+
+azure-pe-check:       ## 7.3 Résolution DNS et lecture du secret depuis le poste (hors VNet) : refusée
+	$(PROD7) pe-check
+
+azure-pe-down:        ## 7.3 Supprime Private Endpoint, zone DNS, VNet et Key Vault (purge)
+	$(PROD7) pe-down
+
+azure-tracing:        ## 7.4 Application Insights relié au projet Foundry (traces du playground et de l'orchestrateur)
+	$(PROD7) tracing
+
+azure-eval:           ## 7.5 Foundry Evaluations : réponses de l'orchestrateur sur le jeu de référence [N=10]
+	$(PROD7) eval --n $(or $(N),10)
+
+azure-tags:           ## 7.7 Étiquette Project=shopassist sur les groupes et les ressources, héritage dans Cost Management
+	$(PROD7) tags
+
+azure-costs:          ## 7.7 Coûts du mois filtrés sur Project=shopassist, par service, et état du budget
+	$(PROD7) costs
+
 azure-flood:          ## Envoie des requêtes en boucle pour dépasser le quota APIM : make azure-flood AGENT=analyst
 	$(OPS) --backend azure flood --agent $(AGENT)
 
 azure-pause:          ## Pause : Container Apps à zéro réplique
 	@for app in $$(az containerapp list -g $(AZURE_RG) --query [].name -o tsv); do az containerapp update -n $$app -g $(AZURE_RG) --min-replicas 0 -o none && echo "$$app → 0"; done
 
-azure-destroy-manual: ## Détruit la version manuelle Azure (azd down + groupe de ressources)
-	azd down --purge --force
-	az group delete -n $(AZURE_RG) --yes --no-wait
+azure-destroy-manual: ## 7.6/7.7 Supprime rg-shopassist-dev et le groupe azd, purge les noms globaux, remet azd à zéro : CONFIRM=oui
+	$(PROD7) destroy-manual --confirm "$(CONFIRM)"
+
+azure-tf-plan:        ## 7.6 terraform plan de infra/envs/azure (plan enregistré), résumé par type de ressource
+	$(PROD7) tf-plan
+
+azure-tf-apply:       ## 7.6 💶 Applique le plan enregistré : une ligne par ressource créée, durée totale
+	$(PROD7) tf-apply
+
+azure-tf-destroy:     ## 7.7 terraform destroy de infra/envs/azure, une ligne par ressource : CONFIRM=oui
+	$(PROD7) tf-destroy --confirm "$(CONFIRM)"
+
+azure-after-terraform: ## 7.6 💶 Après terraform apply : azd, index, agents, rôles, MCP, toolbox, mémoire, traces, API, Console (hors tournage)
+	@$(MAKE) -s azure-agents-env azure-kb-upload azure-kb-create
+	@azd env set AZD_FOUNDRY_MONITORING_MODE none >/dev/null   # connexion Application Insights créée par Terraform
+	@$(MAKE) -s azure-agents-up azure-agent-roles azure-a2a azure-mcp-deploy azure-toolbox azure-memory azure-tracing
+	@$(MAKE) -s azure-push-api azure-api azure-api-lock azure-console
+	@echo "Suite (à filmer) : make azure-agents-deploy, puis make azure-scenarios"
 
 # --- Google Cloud (modules 8 et 9) ---------------------------------------------------------------------
 gcp-deploy-agents:    ## Déploie orchestrateur, Commandes, Remboursement, Analyste sur Agent Runtime (SDK agentplatform)

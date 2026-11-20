@@ -33,7 +33,14 @@ case "$CLOUD" in
     az group create -n "$RG" -l "$LOC" -o none
     az storage account create -n "$SA" -g "$RG" -l "$LOC" --sku Standard_LRS --min-tls-version TLS1_2 --allow-blob-public-access false -o none
     az storage account blob-service-properties update --account-name "$SA" -g "$RG" --enable-versioning true -o none
-    az storage container create -n tfstate --account-name "$SA" --auth-mode login -o none
+    # Accès aux données du state par Entra (use_azuread_auth) : rôle de données pour le compte qui lance Terraform
+    ME=$(az ad signed-in-user show --query id -o tsv)
+    SA_ID=$(az storage account show -n "$SA" -g "$RG" --query id -o tsv)
+    [ -n "$(az role assignment list --assignee "$ME" --role "Storage Blob Data Contributor" --scope "$SA_ID" --query '[0].id' -o tsv)" ] || \
+      az role assignment create --assignee-object-id "$ME" --assignee-principal-type User --role "Storage Blob Data Contributor" --scope "$SA_ID" -o none
+    for i in 1 2 3 4 5 6 7 8 9 10 11 12; do   # propagation du rôle : jusqu'à quelques minutes
+      az storage container create -n tfstate --account-name "$SA" --auth-mode login -o none 2>/dev/null && break; sleep 15
+    done
     printf 'resource_group_name  = "%s"\nstorage_account_name = "%s"\ncontainer_name       = "tfstate"\nuse_azuread_auth     = true\n' "$RG" "$SA" > "$OUT" ;;
   gcp)
     PROJECT="${GOOGLE_CLOUD_PROJECT:?GOOGLE_CLOUD_PROJECT requis}"; BUCKET="shopassist-tfstate-${SUFFIX}"

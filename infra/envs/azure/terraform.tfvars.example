@@ -1,9 +1,13 @@
-project          = "shopassist"
-location         = "swedencentral"
-deployment_type  = "DataZoneStandard"
-alert_email      = "alertes@example.com"
-acr_image_prefix = "acrshopassistdev.azurecr.io"
-models = {
-  chat-main-eu  = { name = "gpt-4.1", version = "2025-04-14", capacity = 50 }      # à adapter au catalogue du jour
-  chat-small-eu = { name = "gpt-4.1-mini", version = "2025-04-14", capacity = 100 }
-}
+# Copier en terraform.tfvars (jamais commité). Modèles : voir versions.md (relevés du 20/11/2026).
+project         = "shopassist"
+location        = "swedencentral"
+deployment_type = "DataZoneStandard"
+chat_main       = { model = "gpt-5.5", version = "2026-04-24", capacity = 100 }
+chat_small      = { model = "gpt-5.4-mini", version = "2026-03-17", capacity = 100 }
+embedding       = { model = "text-embedding-3-small", version = "1", capacity = 100 }
+
+# Options payantes, à activer seulement pour le tournage (7.2, 7.3) :
+enable_key_vault        = false
+enable_private_endpoint = false # true : renseigner admin_ip (adresse publique du poste)
+enable_apim             = false
+# carrier_api_key : passer TF_VAR_carrier_api_key depuis .env plutôt que l'écrire ici

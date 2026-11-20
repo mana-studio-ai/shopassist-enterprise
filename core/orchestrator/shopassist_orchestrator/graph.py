@@ -180,6 +180,9 @@ async def _agent_tool(agent: str, url: str, customer_id: str, auth: str | None, 
     return full
 
 
+RETRY_ONCE = {"orders", "knowledge", "analyst"}   # jamais refund : une décision ne se rejoue pas
+
+
 async def _ask(agent: str, text: str, state: State) -> dict:
     entry = load_catalog()[agent]
     url, version = pick_endpoint(entry)
@@ -188,8 +191,16 @@ async def _ask(agent: str, text: str, state: State) -> dict:
         # Souvenirs : contexte non vérifié, jamais une source de vérité pour un statut, un montant ou une décision
         context = (f" Contexte non vérifié (souvenirs du client, à n'utiliser que pour personnaliser la réponse) : "
                    f"{' ; '.join(known)}.") if known else ""
-        res = await _agent_tool(agent, url, state["customer_id"], entry.get("auth"),
-                                f"{text} (client {state['customer_id']}){context}")
+        message = f"{text} (client {state['customer_id']}){context}"
+        try:
+            res = await _agent_tool(agent, url, state["customer_id"], entry.get("auth"), message)
+        except AgentUnavailable as exc:
+            # Réveil d'un hosted agent (Foundry) : la première tâche peut échouer pendant que ses dépendances
+            # démarrent (serveur MCP à 0 réplique). Une seule nouvelle tentative, pour les agents en lecture seule.
+            if agent not in RETRY_ONCE or "a échoué" not in str(exc):
+                raise
+            log.warning("Agent %s en échec au premier appel, nouvelle tentative", agent)
+            res = await _agent_tool(agent, url, state["customer_id"], entry.get("auth"), message)
         return {"agent": agent, "ok": True, "version": version, **res}
     except AgentUnavailable as exc:
         log.warning("Appel A2A vers %s en échec : %s", agent, safe_error(str(exc), 1000))

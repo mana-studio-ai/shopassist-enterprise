@@ -38,6 +38,18 @@ Relevées le 16/11/2026 (CLI AgentCore et connecteurs Bedrock le 18/11/2026). To
 > OpenAPI n'y sont documentés que jusqu'à `gpt-5.5`. `gpt-5.5` et `gpt-5.4-mini` y sont marqués « Yes » pour ces quatre outils
 > (`gpt-5-mini` ne l'est pas pour A2A). Mise à niveau automatique : `OnceCurrentVersionExpired`.
 
+## Azure, choix de production (relevés du 20 et du 21/11/2026, `swedencentral`)
+
+| Élément | Choix | Pourquoi |
+|---|---|---|
+| Console (6.8) | Site statique d'un compte de stockage (`$web`, HTTPS, Standard LRS) | Static Web Apps n'existe dans l'UE qu'en West Europe, et cette région refuse les nouveaux clients (`RequestDisallowedByAzure`, 20/11/2026) |
+| Passerelle IA (7.2) | API Management **Basic v2**, ≈ 0,24 €/h, créé et supprimé autour du tournage | Consumption n'a pas `llm-token-limit` ; Developer coûte 0,06 €/h mais demande 30 à 45 min de création. `az apim create` (CLI 2.93) ne connaît pas les niveaux v2 : création par l'API ARM `2024-05-01` |
+| Private Endpoint (7.3) | Un seul, sur le Key Vault : ≈ 0,009 €/h, plus 0,45 €/mois par zone DNS privée | Démonstration minimale ; Foundry, Search et la Console restent publics (hosted agents, poste de tournage) |
+| Traces (7.4) | Connexion `AppInsights` du projet + `langchain-azure-ai[opentelemetry]` **1.2.0** et `azure-monitor-opentelemetry` 1.8.12 dans l'orchestrateur | À partir de la 1.2.1, `langchain-azure-ai` exige `azure-ai-contentunderstanding` en préversion |
+| Évaluations (7.5) | API Evaluations du projet (`/openai/v1/evals`), évaluateurs `builtin.task_completion` et `builtin.task_adherence`, juge `chat-main-eu` | Stable et filmable ; `azd ai eval` (extension `azure.ai.evaluations` 1.0.0-beta.2) est encore en bêta |
+| Coûts (7.7) | Cost Management `2025-03-01`, filtre d'étiquette `Project = shopassist`, héritage des étiquettes activé | Les étiquettes ne s'appliquent pas aux coûts passés : `make azure-tags` le plus tôt possible |
+| Terraform (7.6) | `infra/envs/azure` reprend les noms de la version manuelle | Les commandes `make` du module 6 restent valables après `terraform apply` |
+
 ## À revérifier au tournage
 
 Ces éléments évoluent vite. Les commentaires `# à vérifier` dans le code signalent les mêmes points.
@@ -49,6 +61,8 @@ Ces éléments évoluent vite. Les commentaires `# à vérifier` dans le code si
 | Format de `agentcore/agentcore.json` | `agentcore/` (racine du dépôt) | Suivre la version de la CLI : `agentcore build` valide le fichier et synthétise la pile (la 1.0.3 n'a pas de `agentcore validate`) |
 | Manifeste azd des hosted agents | `azure.yaml` (racine) + `infra/azure-agents` | Extension `azure.ai.agents` en préversion |
 | Versions d'API Foundry (`api-version`) | `infra/modules/azure/foundry`, `scripts/azure`, `scripts/ops.py` | Préversions datées |
+| Politiques `llm-token-limit` / `llm-emit-token-metric` | `scripts/azure/prod7.py`, `infra/modules/azure/apim_ai_gateway` | Niveaux pris en charge selon la documentation APIM (Consumption exclu pour `llm-token-limit`) |
+| Modes azd `AZD_FOUNDRY_ACR_MODE` / `AZD_FOUNDRY_MONITORING_MODE` | `scripts/azure/prod7.py`, `cloud.mk` | Extension `azure.ai.agents` : `none`, `create`, `reuse-connect`, `already-connected` |
 | `package_spec` de `google_vertex_ai_reasoning_engine` | `infra/modules/gcp/platform` | Nom historique conservé par le provider après le renommage en Agent Runtime |
 | Commandes `gcloud beta agent-platform` | `cloud.mk`, `scripts/cloud` | Groupe de commandes en bêta |
 | Plugins promptfoo | `security/promptfooconfig.yaml` | Noms des plugins et stratégies selon la version |

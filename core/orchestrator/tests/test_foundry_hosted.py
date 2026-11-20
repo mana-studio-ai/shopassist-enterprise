@@ -171,3 +171,24 @@ def test_memoire_foundry(monkeypatch):
     assert memory.store("C001", "s1", "Je préfère le point relais") is True
     assert sent[-1][0].endswith("/memory_stores/shopassist-memory:update_memories?api-version=2025-11-15-preview")
     assert sent[-1][1]["update_delay"] == 0
+
+
+def test_nouvelle_tentative_au_reveil_lecture_seule(monkeypatch):
+    """Premier appel en échec (hosted agent qui se réveille) : une nouvelle tentative pour orders, jamais pour refund."""
+    from shopassist_orchestrator import graph
+    from shopassist_orchestrator.a2a_client import AgentUnavailable
+    calls = []
+
+    async def flaky(url, text, customer_id, auth=None):
+        calls.append(url)
+        if len(calls) == 1:
+            raise AgentUnavailable("l'agent a échoué : Agent execution failed")
+        return {"text": "Votre commande est livrée.", "latency_ms": 1}
+
+    monkeypatch.setattr(graph, "call_agent", flaky)
+    monkeypatch.setattr(graph, "load_catalog", lambda: {"orders": {"url": "http://o"}, "refund": {"url": "http://r"}})
+    res = run(graph._ask("orders", "Où en est CMD-100001 ?", {"customer_id": "C001"}))
+    assert res["ok"] and len(calls) == 2
+    calls.clear()
+    res = run(graph._ask("refund", "Remboursez CMD-100001", {"customer_id": "C001"}))
+    assert not res["ok"] and len(calls) == 1
