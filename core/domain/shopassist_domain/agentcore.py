@@ -244,6 +244,8 @@ class PingMiddleware:
         self.app = app
 
     async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and scope.get("path") == "/responses" and scope.get("method") == "POST":
+            return await self._responses(scope, receive, send)
         if scope["type"] == "http" and (path := foundry_a2a_path(scope.get("path", ""))) != scope.get("path"):
             scope = {**scope, "path": path, "raw_path": path.encode()}
             if scope.get("method") == "POST":       # client du message A2A -> en-tête lu par les agents
@@ -260,6 +262,47 @@ class PingMiddleware:
             await send({"type": "http.response.body", "body": body})
             return
         return await self.app(scope, receive, send)
+
+
+    async def _responses(self, scope, receive, send):
+        """Protocole « responses » (playground Foundry) : la question devient un SendMessage A2A 1.0 interne."""
+        import uuid
+
+        from . import responses_api
+        from .a2a_compat import _replay, read_body
+        try:
+            body = json.loads(await read_body(receive) or b"{}")
+        except ValueError:
+            body = {}
+        headers = {k.decode().lower(): v.decode() for k, v in scope.get("headers", [])}
+        question, customer = responses_api.input_text(body), responses_api.customer(headers)
+        if not question:
+            status, ctype, out = responses_api.error("Requête Responses sans texte utilisateur.")
+        else:
+            message = {"messageId": str(uuid.uuid4()), "role": "ROLE_USER", "parts": [{"text": question}]}
+            if customer:
+                message["metadata"] = {"customer_id": customer}
+            rpc = json.dumps({"jsonrpc": "2.0", "id": "responses", "method": "SendMessage",
+                              "params": {"message": message}}).encode()
+            inner = [(b"content-type", b"application/json"), (b"a2a-version", b"1.0"),
+                     (b"content-length", str(len(rpc)).encode())]
+            if customer:
+                inner.append((FOUNDRY_CUSTOMER_HEADER.encode(), customer.encode()))
+            chunks: list[bytes] = []
+
+            async def capture(message):
+                if message["type"] == "http.response.body":
+                    chunks.append(message.get("body", b""))
+
+            await self.app({**scope, "path": "/", "raw_path": b"/", "headers": inner}, _replay(rpc), capture)
+            try:
+                result = json.loads(b"".join(chunks)).get("result") or {}
+                status, ctype, out = responses_api.reply(responses_api.a2a_text(result) or "(pas de réponse)", body)
+            except (ValueError, AttributeError):
+                status, ctype, out = responses_api.error("Réponse A2A illisible.", 502)
+        await send({"type": "http.response.start", "status": status,
+                    "headers": [(b"content-type", ctype.encode()), (b"content-length", str(len(out)).encode())]})
+        await send({"type": "http.response.body", "body": out})
 
 
 class A2AVersionMiddleware:

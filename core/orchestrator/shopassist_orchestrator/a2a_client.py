@@ -130,10 +130,15 @@ def agent_http_client(url: str, customer_id: str, timeout_s: float, auth: str | 
     return url, httpx.AsyncClient(headers=headers, timeout=timeout_s)
 
 
-async def make_client(url: str, http: httpx.AsyncClient, pin_url: bool):
+FOUNDRY_CARD_PATH = "agentCard/v1.0"   # hosted agents Foundry : carte versionnée (pas de /.well-known/ non versionné)
+
+
+async def make_client(url: str, http: httpx.AsyncClient, pin_url: bool, auth: str | None = None):
     """Client A2A. Sur AgentCore, l'Agent Card annonce l'adresse interne du conteneur (http://127.0.0.1:9000/) :
-    on la remplace par l'URL du runtime, seule joignable (et signée)."""
-    card = await A2ACardResolver(http, url).get_agent_card()
+    on la remplace par l'URL du runtime, seule joignable (et signée). Sur Foundry, la carte est servie par la
+    passerelle à …/protocols/a2a/agentCard/v1.0 (exige les protocoles a2a et responses sur le point d'accès)."""
+    resolver = A2ACardResolver(http, url, FOUNDRY_CARD_PATH) if auth == "entra" else A2ACardResolver(http, url)
+    card = await resolver.get_agent_card()
     if pin_url:
         for interface in card.supported_interfaces:
             interface.url = url
@@ -152,7 +157,7 @@ async def call_agent(url: str, text: str, customer_id: str, timeout_s: float | N
     target, http = url, None
     try:
         target, http = agent_http_client(url, customer_id, timeout_s, auth)
-        client = await make_client(target, http, pin_url=target != url or auth in ("aws-sigv4", "entra"))
+        client = await make_client(target, http, pin_url=target != url or auth in ("aws-sigv4", "entra"), auth=auth)
         message = new_text_message(text, role=Role.ROLE_USER)
         if auth == "entra":       # Foundry : la passerelle A2A ne relaie pas x-client-* -> client dans les métadonnées
             message.metadata.update({"customer_id": customer_id})
