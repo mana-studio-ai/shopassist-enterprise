@@ -76,3 +76,20 @@ def test_resume_retrieve_foundry_iq():
 def test_documents_de_la_base():
     docs = manual6.read_docs()
     assert len(docs) == 12 and docs[0]["id"] == "contact" and docs[0]["title"]
+
+
+def test_ligne_d_un_hosted_agent_sans_identifiant_complet():
+    agent = {"name": "orders", "versions": {"latest": {"version": "3", "status": "active", "definition": {
+        "kind": "hosted", "protocol_versions": [{"protocol": "a2a", "version": "2.0.0"}]},
+        "instance_identity": {"principal_id": "1b2c3d4e-0000-4000-8000-123456789abc"}}}}
+    row = manual6.agent_row(agent)
+    assert row == ["orders", "hosted", "3", "a2a", "active", "1b2c…"]
+
+
+def test_catalogue_azure_developpe_les_variables(monkeypatch):
+    import yaml, os
+    monkeypatch.setenv("FOUNDRY_PROJECT_ENDPOINT", "https://res.services.ai.azure.com/api/projects/p")
+    text = (Path(__file__).parents[2] / "config/agents.azure.yaml").read_text()
+    agents = yaml.safe_load(os.path.expandvars(text))["agents"]
+    assert agents["orders"]["url"] == "https://res.services.ai.azure.com/api/projects/p/agents/orders/endpoint/protocols/a2a"
+    assert {a["auth"] for a in agents.values()} == {"entra"}

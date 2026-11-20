@@ -7,7 +7,8 @@ COPY core/domain /src/core/domain
 COPY mcp-servers/orders /src/mcp-servers/orders
 COPY docs/knowledge /src/docs/knowledge
 COPY agents/refund-maf /src/agents/refund-maf
-RUN pip install --no-cache-dir --pre /src/core/domain  "/src/agents/refund-maf[observability]"
+ARG EXTRAS=observability
+RUN pip install --no-cache-dir --pre /src/core/domain /src/mcp-servers/orders "/src/agents/refund-maf[${EXTRAS}]"
 ENV PORT=9003 KNOWLEDGE_DIR=/src/docs/knowledge
 EXPOSE 9003
 WORKDIR /src/agents/refund-maf

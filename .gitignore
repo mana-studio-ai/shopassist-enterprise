@@ -28,3 +28,6 @@ agentcore/cdk/cdk.out/
 # Terraform (module 5.6) : étiquette des images et archives des Lambda, générées localement
 infra/envs/*/images.auto.tfvars
 infra/modules/aws/*/.build/
+
+# Environnements azd (identifiants d'abonnement, sorties) : jamais versionnés
+.azure/

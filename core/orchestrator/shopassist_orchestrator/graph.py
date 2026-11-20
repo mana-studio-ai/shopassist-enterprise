@@ -53,7 +53,8 @@ class State(TypedDict, total=False):
 
 def load_catalog() -> dict:
     path = Path(os.getenv("AGENTS_CATALOG", Path(__file__).parents[3] / "config" / "agents.local.yaml"))
-    return yaml.safe_load(path.read_text())["agents"]
+    # ${VAR} développé : sur Foundry, les URLs A2A dérivent de FOUNDRY_PROJECT_ENDPOINT (injecté par la plateforme).
+    return yaml.safe_load(os.path.expandvars(path.read_text()))["agents"]
 
 
 def route_by_rules(question: str) -> Intent:

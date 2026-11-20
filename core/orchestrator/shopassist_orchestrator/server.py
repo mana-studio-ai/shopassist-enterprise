@@ -88,7 +88,8 @@ async def ping(_: Request) -> JSONResponse:
     return JSONResponse({"status": "Healthy"})
 
 
-app = Starlette(routes=[Route("/invocations", invocations, methods=["POST"]), Route("/ping", ping)])
+app = Starlette(routes=[Route("/invocations", invocations, methods=["POST"]), Route("/ping", ping),
+                        Route("/readiness", ping)])   # /readiness : contrôle de santé des hosted agents Foundry
 
 if __name__ == "__main__":
     import uvicorn

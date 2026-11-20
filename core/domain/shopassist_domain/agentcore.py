@@ -31,6 +31,8 @@ CUSTOMER_HEADER = "x-customer-id"
 # AgentCore ne transmet au conteneur que les en-têtes de sa liste blanche (requestHeaderAllowlist) ; ce préfixe y est
 # toujours accepté. Les deux en-têtes sont envoyés, les serveurs lisent l'un ou l'autre.
 AGENTCORE_CUSTOMER_HEADER = "X-Amzn-Bedrock-AgentCore-Runtime-Custom-Customer-Id"
+# Foundry (hosted agents, module 6.4) : la passerelle ne transmet que les en-têtes préfixés x-client-*.
+FOUNDRY_CUSTOMER_HEADER = "x-client-customer-id"
 SESSION_HEADER = "X-Amzn-Bedrock-AgentCore-Runtime-Session-Id"
 # Jeton JWT du client final (module 5.1), propagé de l'orchestrateur à l'agent Commandes, qui le présente à la
 # passerelle : Policy (module 5.2) décide alors avec l'identité du client, pas avec celle du service.
@@ -139,12 +141,15 @@ def session_id(key: str | None = None) -> str:
 
 
 def identity_headers(customer_id: str | None) -> dict[str, str]:
-    return {CUSTOMER_HEADER: customer_id, AGENTCORE_CUSTOMER_HEADER: customer_id} if customer_id else {}
+    if not customer_id:
+        return {}
+    return {CUSTOMER_HEADER: customer_id, AGENTCORE_CUSTOMER_HEADER: customer_id, FOUNDRY_CUSTOMER_HEADER: customer_id}
 
 
 def customer_from_headers(headers: dict[bytes, bytes]) -> str | None:
-    """Client authentifié transmis par l'appelant (en-tête direct en local, préfixé AgentCore en cloud)."""
-    value = headers.get(CUSTOMER_HEADER.encode()) or headers.get(AGENTCORE_CUSTOMER_HEADER.lower().encode())
+    """Client authentifié transmis par l'appelant (en-tête direct en local, préfixé AgentCore ou Foundry en cloud)."""
+    value = (headers.get(CUSTOMER_HEADER.encode()) or headers.get(AGENTCORE_CUSTOMER_HEADER.lower().encode())
+             or headers.get(FOUNDRY_CUSTOMER_HEADER.encode()))
     return value.decode() if value else None
 
 
@@ -217,13 +222,13 @@ def guardrail_config() -> dict | None:
 
 
 class PingMiddleware:
-    """GET /ping : contrôle de santé d'AgentCore Runtime, demandé pour tous les protocoles (A2A compris)."""
+    """GET /ping (AgentCore Runtime) et GET /readiness (hosted agents Foundry) : contrôle de santé, tous protocoles."""
 
     def __init__(self, app):
         self.app = app
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] == "http" and scope.get("path") == "/ping" and scope.get("method") in ("GET", "HEAD"):
+        if scope["type"] == "http" and scope.get("path") in ("/ping", "/readiness") and scope.get("method") in ("GET", "HEAD"):
             body = json.dumps({"status": "Healthy", "time_of_last_update": int(time.time())}).encode()
             await send({"type": "http.response.start", "status": 200,
                         "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(body)).encode())]})
