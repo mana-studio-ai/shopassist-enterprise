@@ -262,6 +262,15 @@ azure-agents-env:     ## 6.4 Environnement azd relié au projet Foundry existant
 azure-agents:         ## 6.4 Hosted agents du projet : type, version, protocole, état, identité Entra (masquée)
 	$(MANUAL6) agents
 
+azure-agent-roles:    ## 6.4 Rôles des identités d'agents : Foundry User (modèles), Search Index Data Reader (Connaissance)
+	$(MANUAL6) agent-roles
+
+azure-a2a:            ## 6.5 Rôle Foundry Agent Consumer de l'orchestrateur sur le projet (appels A2A vers les spécialistes)
+	$(MANUAL6) a2a
+
+azure-ask:            ## 6.5 Question à l'orchestrateur Foundry, réponse + ligne de trace : make azure-ask Q="…" [AGENT=…] [CUSTOMER=C001] [SESSION=s1]
+	@AZURE_RG=$(AZURE_RG) $(PY) scripts/azure/foundry_ask.py --agent $(AGENT) --customer $(CUSTOMER) --session "$(SESSION)" "$(Q)"
+
 azure-agents-up:      ## 6.4 💶 azd up depuis la racine, sortie filtrée pour le tournage (URL de portail et GUID masqués)
 	@bash -o pipefail -c 'azd up --no-prompt 2>&1 | AZURE_RG=$(AZURE_RG) $(PY) -u scripts/azure/manual6.py filter'
 

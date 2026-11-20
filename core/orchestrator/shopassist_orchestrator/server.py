@@ -11,7 +11,7 @@ import uuid
 from langgraph.types import Command
 from starlette.applications import Starlette
 from starlette.requests import Request
-from starlette.responses import JSONResponse
+from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from shopassist_domain import agentcore
@@ -108,11 +108,40 @@ async def _invoke(body: dict) -> JSONResponse:
                          "trace": out.get("trace", []), "pending_approval": pending})
 
 
+async def responses(request: Request) -> Response:
+    """Protocole « responses » des hosted agents Foundry (playground) : même graphe, réponse au format Responses.
+
+    Le fil LangGraph suit la conversation Foundry (ou previous_response_id). Une demande en attente de validation est
+    signalée dans le texte ; la décision se prend par l'API (/approvals) ou make azure-ask.
+    """
+    from shopassist_domain import responses_api
+    try:
+        body = json.loads(await request.body() or b"{}")
+    except ValueError:
+        body = {}
+    question = responses_api.input_text(body)
+    customer = responses_api.customer({k.lower(): v for k, v in request.headers.items()})
+    if not question or not customer:
+        status, ctype, out = responses_api.error(
+            "Question et client attendus (texte, et en-tête x-client-customer-id ou PLAYGROUND_CUSTOMER_ID).")
+        return Response(out, status_code=status, media_type=ctype)
+    conv = responses_api.conversation_id(body)
+    result = await _invoke({"customer_id": customer, "question": question,
+                            "thread_id": f"pg-{conv}"[:64] if conv else None})
+    data = json.loads(result.body)
+    text = data.get("answer") or data.get("error") or "(pas de réponse)"
+    if data.get("pending_approval"):
+        text += "\n\n(Demande transmise à un conseiller pour validation.)"
+    status, ctype, out = responses_api.reply(text, body)
+    return Response(out, status_code=status, media_type=ctype)
+
+
 async def ping(_: Request) -> JSONResponse:
     return JSONResponse({"status": "Healthy"})
 
 
-app = Starlette(routes=[Route("/invocations", invocations, methods=["POST"]), Route("/ping", ping),
+app = Starlette(routes=[Route("/invocations", invocations, methods=["POST"]),
+                        Route("/responses", responses, methods=["POST"]), Route("/ping", ping),
                         Route("/readiness", ping)])   # /readiness : contrôle de santé des hosted agents Foundry
 
 if __name__ == "__main__":

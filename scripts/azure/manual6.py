@@ -475,7 +475,8 @@ def _find(obj, *names):
 def agent_row(agent: dict) -> list[str]:
     protocols = _find(agent, "protocols", "protocol_versions") or []
     names = sorted({p.get("protocol", "?") if isinstance(p, dict) else str(p) for p in protocols})
-    principal = _find(agent, "principal_id", "principalId", "object_id", "objectId", "agent_identity_id")
+    principal = (agent.get("instance_identity") or {}).get("principal_id") or _find(
+        agent, "principal_id", "principalId", "object_id", "objectId", "agent_identity_id")
     identity = (str(principal)[:4] + "…") if principal else "—"
     version = _find(agent, "version")
     status = _find(agent, "status", "state") or "?"
@@ -501,6 +502,72 @@ def _wrap(text: str, indent: str = "  ", width: int = 96) -> list[str]:
     for para in (text or "").strip().splitlines():
         lines += textwrap.wrap(para, width - len(indent), initial_indent=indent, subsequent_indent=indent) or [""]
     return lines
+
+
+def agent_principal(name: str) -> str:
+    """Identité Entra de l'agent (instance_identity.principal_id de l'API agents)."""
+    agent = project_call("get", f"/agents/{name}")
+    return (agent.get("instance_identity") or {}).get("principal_id") or _find(agent, "principal_id")
+
+
+def ensure_principal_role(name: str, principal: str, role: str, scope: str, scope_label: str) -> None:
+    if az("role", "assignment", "list", "--assignee", principal, "--role", role, "--scope", scope, "--query", "[0].id"):
+        say(f"= {name:<13} {role:<26} {scope_label}")
+        return
+    az("role", "assignment", "create", "--assignee-object-id", principal, "--assignee-principal-type",
+       "ServicePrincipal", "--role", role, "--scope", scope)
+    say(f"+ {name:<13} {role:<26} {scope_label}")
+
+
+def agent_roles(_a) -> None:
+    """Accès des identités d'agents aux modèles (Foundry User) et à Foundry IQ (Search Index Data Reader)."""
+    account = az("cognitiveservices", "account", "show", "-n", ACCOUNT, "-g", RG, "--query", "id")
+    search = az("search", "service", "show", "-n", search_name(), "-g", RG, "--query", "id", check=False)
+    say("Rôles des identités Entra des hosted agents (aucun n'est attribué automatiquement) :")
+    for name in AGENT_NAMES:
+        principal = agent_principal(name)
+        ensure_principal_role(name, principal, "Foundry User", account, f"ressource {ACCOUNT}")
+        if name == "knowledge" and search:
+            ensure_principal_role(name, principal, "Search Index Data Reader", search, "service AI Search")
+    say("Propagation : jusqu'à quelques minutes avant le premier appel réussi.")
+
+
+def a2a_roles(_a) -> None:
+    """6.5 : l'orchestrateur appelle les quatre spécialistes en A2A (rôle Foundry Agent Consumer sur le projet)."""
+    project = az("cognitiveservices", "account", "show", "-n", ACCOUNT, "-g", RG, "--query", "id") + f"/projects/{PROJECT}"
+    ensure_principal_role("orchestrator", agent_principal("orchestrator"), "Foundry Agent Consumer", project,
+                          f"projet {PROJECT}")
+    say("L'orchestrateur peut maintenant appeler orders, knowledge, refund et analyst (A2A 1.0, jeton Entra).")
+
+
+FIELD_LABELS = {"decision": "Décision", "status": "Statut", "amount": "Montant", "amount_eur": "Montant",
+                "limit": "Limite", "limit_eur": "Limite", "threshold": "Seuil", "threshold_eur": "Seuil",
+                "reason": "Motif", "motive": "Motif", "order_id": "Commande", "customer_id": "Client",
+                "items": "Articles", "total": "Total", "total_eur": "Total", "carrier": "Transporteur",
+                "tracking": "Suivi", "eta": "Livraison prévue", "error": "Erreur", "refund_id": "Remboursement"}
+
+
+def readable_lines(text: str, indent: str = "  ") -> list[str]:
+    """Texte d'agent lisible à l'écran : un objet JSON inclus est détaillé champ par champ (libellés en français)."""
+    decoder = json.JSONDecoder()
+    for start in [i for i, c in enumerate(text) if c == "{"]:
+        try:
+            obj, end = decoder.raw_decode(text[start:])
+        except ValueError:
+            continue
+        if not isinstance(obj, dict):
+            continue
+        lines = _wrap(text[:start].rstrip(" :"), indent) if text[:start].strip() else []
+        width = max(len(FIELD_LABELS.get(k, k)) for k in obj) if obj else 0
+        for key, value in obj.items():
+            if isinstance(value, float):
+                value = f"{value:.2f}".replace(".", ",")
+            elif isinstance(value, (list, dict)):
+                value = ", ".join(map(str, value)) if isinstance(value, list) else json.dumps(value, ensure_ascii=False)
+            lines.append(f"{indent}{FIELD_LABELS.get(key, key):<{width}}  {value}"[:100])
+        rest = text[start + end:].strip()
+        return lines + (readable_lines(rest, indent) if rest else [])
+    return _wrap(text, indent)
 
 
 def _a2a_text(result: dict) -> tuple[str, str, list]:
@@ -540,7 +607,7 @@ def agent_ask(a) -> None:
         out = r.json()
         say(f"Agent orchestrator (hosted, invocations) · client {a.customer} · {elapsed:.1f} s")
         say(f"Intention : {out.get('intent') or '?'}")
-        for line in _wrap(out.get("answer") or out.get("error") or "(pas de réponse)"):
+        for line in readable_lines(out.get("answer") or out.get("error") or "(pas de réponse)"):
             say(line)
         for step in (out.get("trace") or [])[:6]:
             if isinstance(step, dict):
@@ -564,7 +631,7 @@ def agent_ask(a) -> None:
         raise SystemExit(f"A2A {err.get('code')} : {mask(detail or err.get('message', ''))[:300]}")
     text, state, tools = _a2a_text(rpc.get("result") or {})
     say(f"Agent {a.agent} (hosted, A2A 1.0) · client {a.customer} · {state} · {elapsed:.1f} s")
-    for line in _wrap(text or "(pas de texte)"):
+    for line in readable_lines(text or "(pas de texte)"):
         say(line)
     if tools:
         names = [t.get("name", "?") if isinstance(t, dict) else str(t) for t in tools]
@@ -589,7 +656,8 @@ def main() -> int:
     sub = parser.add_subparsers(dest="cmd", required=True)
     for name, fn in {"deployments": deployments, "deploy-models": deploy_models, "guardrail": guardrail,
                      "kb-upload": kb_upload, "kb-create": kb_create, "agents-env": agents_env,
-                     "agents": agents, "filter": filter_output}.items():
+                     "agents": agents, "filter": filter_output, "agent-roles": agent_roles,
+                     "a2a": a2a_roles}.items():
         sub.add_parser(name).set_defaults(fn=fn)
     p = sub.add_parser("guardrail-test")
     p.add_argument("--deployment", default="chat-main-eu")
