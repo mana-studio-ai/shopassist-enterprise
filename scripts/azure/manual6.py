@@ -255,16 +255,28 @@ def search_name() -> str:
     return "shopassist-search-" + hashlib.sha1(az("account", "show", "--query", "id").encode()).hexdigest()[:6]
 
 
-def search_call(method: str, path: str, body: dict | None = None, ok404: bool = False):
+def search_call(method: str, path: str, body: dict | None = None, ok404: bool = False, wait_roles: bool = False):
+    """Appel REST AI Search. wait_roles : réessaie les 401/403 pendant la propagation des rôles (jusqu'à 4 min)."""
     import httpx
-    token = az("account", "get-access-token", "--resource", "https://search.azure.com", "--query", "accessToken")
-    sep = "&" if "?" in path else "?"
-    r = httpx.request(method, f"https://{search_name()}.search.windows.net{path}{sep}api-version={SEARCH_API}",
-                      headers={"Authorization": f"Bearer {token}"}, json=body, timeout=120)
+    url = f"https://{search_name()}.search.windows.net{path}{'&' if '?' in path else '?'}api-version={SEARCH_API}"
+    waited, step, limit = 0, 15, 240
+    while True:
+        token = az("account", "get-access-token", "--resource", "https://search.azure.com", "--query", "accessToken")
+        r = httpx.request(method, url, headers={"Authorization": f"Bearer {token}"}, json=body, timeout=120)
+        if not (wait_roles and r.status_code in (401, 403) and waited < limit):
+            break
+        waited += step
+        sys.stdout.write(f"\r  droits en cours de propagation… ({waited} s)")
+        sys.stdout.flush()
+        time.sleep(step)
+    if waited:
+        sys.stdout.write("\r" + " " * 50 + "\r")
+        sys.stdout.flush()
     if ok404 and r.status_code == 404:
         return None
     if r.status_code >= 400:
-        raise SystemExit(f"AI Search {r.status_code} : {mask(r.text[:300])}")
+        detail = mask(r.text[:300]) or "réponse vide (rôle pas encore appliqué ? relancer dans 2 min)"
+        raise SystemExit(f"AI Search {r.status_code} : {detail}")
     return r.json() if r.content else {}
 
 
@@ -305,29 +317,22 @@ def kb_upload(_a) -> None:
         {"name": "source", "type": "Edm.String", "filterable": True}],
         "semantic": {"defaultConfiguration": "default", "configurations": [{"name": "default", "prioritizedFields": {
             "titleField": {"fieldName": "title"}, "prioritizedContentFields": [{"fieldName": "content"}]}}]}}
-    for attempt in range(12):   # le rôle met jusqu'à quelques minutes à s'appliquer
-        try:
-            search_call("put", f"/indexes('{KB_INDEX}')", index)
-            break
-        except SystemExit as e:
-            if "403" not in str(e) or attempt == 11:
-                raise
-            time.sleep(15)
+    search_call("put", f"/indexes('{KB_INDEX}')", index, wait_roles=True)   # rôles : jusqu'à quelques minutes
     say(f"Index {KB_INDEX} : titre, contenu (analyseur français), classement sémantique")
     docs = read_docs()
     res = search_call("post", f"/indexes('{KB_INDEX}')/docs/search.index",
-                      {"value": [{"@search.action": "mergeOrUpload", **d} for d in docs]})
+                      {"value": [{"@search.action": "mergeOrUpload", **d} for d in docs]}, wait_roles=True)
     ok = sum(1 for v in res.get("value", []) if v.get("status"))
     say(f"{ok} documents envoyés dans l'index ({', '.join(d['id'] for d in docs[:3])}…)")
 
 
 def kb_create(_a) -> None:
-    search_call("put", f"/knowledgesources('{KB_SOURCE}')", {
+    search_call("put", f"/knowledgesources('{KB_SOURCE}')", wait_roles=True, body={
         "name": KB_SOURCE, "kind": "searchIndex", "description": "Documentation client ShopAssist (12 documents)",
         "searchIndexParameters": {"searchIndexName": KB_INDEX, "semanticConfigurationName": "default",
                                   "sourceDataFields": [{"name": "title"}, {"name": "source"}]}})
     say(f"Source de connaissances {KB_SOURCE} → index {KB_INDEX}")
-    search_call("put", f"/knowledgebases('{KB}')", {
+    search_call("put", f"/knowledgebases('{KB}')", wait_roles=True, body={
         "name": KB, "description": "Base de connaissances ShopAssist (Foundry IQ)",
         "knowledgeSources": [{"name": KB_SOURCE}],
         "retrievalReasoningEffort": {"kind": "minimal"}, "outputMode": "extractiveData"})
