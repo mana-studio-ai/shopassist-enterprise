@@ -12,12 +12,12 @@ import time
 
 import httpx2
 from mcp.client.client import Client
-from shopassist_domain import agentcore
+from shopassist_domain import agentcore, foundry
 from mcp.client.streamable_http import streamable_http_client
 from strands import tool
 
 # En local : http://localhost:8100/mcp. Sur AgentCore : agentcore://mcp_orders (résolu au premier appel, signé SigV4).
-MCP_URL = os.getenv("TOOLS_GATEWAY_URL", "http://localhost:8100/mcp")
+MCP_URL = os.getenv("TOOLS_GATEWAY_URL") or "http://localhost:8100/mcp"   # vide (azure.yaml avant la toolbox) = local
 SigV4 = agentcore.sigv4_auth(httpx2.Auth)
 STRICT = os.getenv("STRICT_IDENTITY", "true").lower() != "false"
 caller_customer_id: contextvars.ContextVar[str | None] = contextvars.ContextVar("caller", default=None)
@@ -82,6 +82,9 @@ def mcp_client() -> tuple[str, httpx2.AsyncClient]:
     if agentcore.is_gateway_url(MCP_URL):
         headers["Authorization"] = f"Bearer {agentcore.user_token.get() or agentcore.gateway_token()}"
         return agentcore.resolve_gateway(MCP_URL), httpx2.AsyncClient(headers=headers, timeout=30)
+    if foundry.is_toolbox_url(MCP_URL):        # Foundry 6.5 : toolbox du projet, jeton Entra de l'identité de l'agent
+        return MCP_URL, httpx2.AsyncClient(headers=headers, timeout=30,
+                                          auth=foundry.entra_auth(httpx2.Auth, foundry.AI_SCOPE)())
     if agentcore.is_agentcore_url(MCP_URL):
         url = agentcore.resolve(MCP_URL, mcp=True)
         headers[agentcore.SESSION_HEADER] = agentcore.session_id()   # même microVM pour toute la session MCP
@@ -90,9 +93,14 @@ def mcp_client() -> tuple[str, httpx2.AsyncClient]:
 
 
 async def _call_mcp(name: str, args: dict):
+    if foundry.is_toolbox_url(MCP_URL) and (refusal := foundry.caller_check(args, caller_customer_id.get())):
+        return {"error": refusal}            # le serveur MCP fait confiance à la toolbox : l'agent vérifie le client
     url, http = mcp_client()
     async with Client(streamable_http_client(url, http_client=http)) as c:
-        res = await c.call_tool(tool_name(name), args)
+        target = tool_name(name)
+        if foundry.is_toolbox_url(MCP_URL):
+            target = foundry.toolbox_tool([t.name for t in (await c.list_tools()).tools], name)
+        res = await c.call_tool(target, args)
     # Une liste est renvoyée en un bloc de contenu par élément, et en entier dans structured_content["result"].
     sc = res.structured_content
     if isinstance(sc, dict) and set(sc) == {"result"}:

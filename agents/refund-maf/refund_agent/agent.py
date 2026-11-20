@@ -17,10 +17,10 @@ from agent_framework import Agent, BaseChatClient, ChatResponse, Content, Functi
 from mcp.client.client import Client
 from mcp.client.streamable_http import streamable_http_client
 
-from shopassist_domain import REFUND_AUTO_APPROVAL_LIMIT_EUR, agentcore, refund_decision
+from shopassist_domain import REFUND_AUTO_APPROVAL_LIMIT_EUR, agentcore, foundry, refund_decision
 
 # En local : http://localhost:8100/mcp. Sur AgentCore : agentcore://mcp_orders (résolu au premier appel, signé SigV4).
-MCP_URL = os.getenv("TOOLS_GATEWAY_URL", "http://localhost:8100/mcp")
+MCP_URL = os.getenv("TOOLS_GATEWAY_URL") or "http://localhost:8100/mcp"   # vide (azure.yaml avant la toolbox) = local
 SigV4 = agentcore.sigv4_auth(httpx2.Auth)
 caller_customer_id: contextvars.ContextVar[str | None] = contextvars.ContextVar("caller", default=None)
 # Appels d'outils de la requête A2A en cours, renvoyés à l'orchestrateur pour la trace (panneau Traces).
@@ -33,6 +33,9 @@ INSTRUCTIONS = PROMPT_FILE.read_text().strip().format(limit=f"{REFUND_AUTO_APPRO
 def mcp_client() -> tuple[str, httpx2.AsyncClient]:
     """URL du serveur MCP et client HTTP : identité du client propagée, et sur AgentCore signature et session."""
     headers = agentcore.identity_headers(caller_customer_id.get())
+    if foundry.is_toolbox_url(MCP_URL):        # Foundry 6.5 : toolbox du projet, jeton Entra de l'identité de l'agent
+        return MCP_URL, httpx2.AsyncClient(headers=headers, timeout=30,
+                                          auth=foundry.entra_auth(httpx2.Auth, foundry.AI_SCOPE)())
     if agentcore.is_agentcore_url(MCP_URL):
         headers[agentcore.SESSION_HEADER] = agentcore.session_id()
         return agentcore.resolve(MCP_URL, mcp=True), httpx2.AsyncClient(headers=headers, timeout=30, auth=SigV4())
@@ -40,9 +43,15 @@ def mcp_client() -> tuple[str, httpx2.AsyncClient]:
 
 
 async def _order_status(customer_id: str, order_id: str) -> dict:
+    args = {"customer_id": customer_id, "order_id": order_id}
+    if foundry.is_toolbox_url(MCP_URL) and (refusal := foundry.caller_check(args, caller_customer_id.get())):
+        return {"error": refusal}            # le serveur MCP fait confiance à la toolbox : l'agent vérifie le client
     url, http = mcp_client()
     async with Client(streamable_http_client(url, http_client=http)) as c:
-        res = await c.call_tool("get_order_status", {"customer_id": customer_id, "order_id": order_id})
+        name = "get_order_status"
+        if foundry.is_toolbox_url(MCP_URL):
+            name = foundry.toolbox_tool([t.name for t in (await c.list_tools()).tools], name)
+        res = await c.call_tool(name, args)
     return json.loads(res.content[0].text)
 
 

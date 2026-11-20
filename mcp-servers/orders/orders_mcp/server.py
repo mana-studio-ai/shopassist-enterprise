@@ -17,7 +17,19 @@ from shopassist_domain.agentcore import PingMiddleware, customer_from_headers
 from . import logic
 
 STRICT = os.getenv("STRICT_IDENTITY", "true").lower() != "false"
+# Azure (module 6.5) : derrière la toolbox Foundry, l'en-tête du client n'est pas relayé. Container Apps vérifie le
+# jeton Entra de l'appelant (identité du projet Foundry) et pose x-ms-client-principal-id ; l'appelant authentifié
+# désigne alors le client dans l'argument customer_id (l'agent l'a lu dans le message A2A). Activé seulement par
+# TRUST_AUTHENTICATED_CALLER=true, sur un Container App dont l'authentification intégrée est obligatoire.
+TRUST_CALLER = os.getenv("TRUST_AUTHENTICATED_CALLER", "false").lower() == "true"
+EASY_AUTH_PRINCIPAL = b"x-ms-client-principal-id"
 _caller: contextvars.ContextVar[str | None] = contextvars.ContextVar("caller_customer_id", default=None)
+_trusted: contextvars.ContextVar[bool] = contextvars.ContextVar("trusted_caller", default=False)
+
+
+def caller_for(customer_id: str) -> str | None:
+    """Client authentifié : en-tête transmis, sinon (appelant Entra de confiance) le client désigné par l'argument."""
+    return _caller.get() or (customer_id if _trusted.get() else None)
 
 mcp = MCPServer(
     name="shopassist-orders",
@@ -39,13 +51,13 @@ def list_orders(customer_id: str) -> list[dict] | dict:
 
     À utiliser quand le client parle d'une commande sans donner son numéro.
     """
-    return _safe(logic.list_orders, customer_id, caller=_caller.get(), strict=STRICT)
+    return _safe(logic.list_orders, customer_id, caller=caller_for(customer_id), strict=STRICT)
 
 
 @mcp.tool()
 def get_order_status(customer_id: str, order_id: str) -> dict:
     """Statut, articles, montant et date promise d'une commande (numéro au format CMD-XXXXXX)."""
-    return _safe(logic.get_order_status, customer_id, order_id, caller=_caller.get(), strict=STRICT)
+    return _safe(logic.get_order_status, customer_id, order_id, caller=caller_for(customer_id), strict=STRICT)
 
 
 @mcp.tool()
@@ -54,7 +66,7 @@ def get_tracking(customer_id: str, order_id: str) -> dict:
 
     Ne pas utiliser pour une commande en préparation.
     """
-    return _safe(logic.get_tracking, customer_id, order_id, caller=_caller.get(), strict=STRICT)
+    return _safe(logic.get_tracking, customer_id, order_id, caller=caller_for(customer_id), strict=STRICT)
 
 
 @mcp.tool()
@@ -68,7 +80,7 @@ def update_delivery_contact(customer_id: str, order_id: str, phone: str | None =
                             email: str | None = None) -> dict:
     """Met à jour le téléphone ou l'e-mail de contact pour la livraison d'une commande."""
     return _safe(logic.update_delivery_contact, customer_id, order_id, phone, email,
-                 caller=_caller.get(), strict=STRICT)
+                 caller=caller_for(customer_id), strict=STRICT)
 
 
 if not STRICT:
@@ -86,10 +98,13 @@ class IdentityMiddleware:
 
     async def __call__(self, scope, receive, send):
         if scope["type"] == "http":
-            token = _caller.set(customer_from_headers(dict(scope.get("headers") or [])))
+            headers = dict(scope.get("headers") or [])
+            token = _caller.set(customer_from_headers(headers))
+            trusted = _trusted.set(TRUST_CALLER and bool(headers.get(EASY_AUTH_PRINCIPAL)))
             try:
                 return await self.app(scope, receive, send)
             finally:
+                _trusted.reset(trusted)
                 _caller.reset(token)
         return await self.app(scope, receive, send)
 

@@ -76,7 +76,8 @@ services:
         - { id: orders, name: Commandes, description: Statut d'une commande, suivi d'un colis, stock d'un produit }
     env:
       <<: *common
-      EMBEDDED_MCP: "true"        # 6.4 : MCP Commandes dans le conteneur ; 6.5 : toolbox
+      EMBEDDED_MCP: "true"        # 6.4 : MCP Commandes dans le conteneur, tant que la toolbox n'existe pas
+      TOOLS_GATEWAY_URL: ${TOOLBOX_SHOPASSIST_TOOLS_MCP_ENDPOINT}   # 6.5 : écrit par make azure-toolbox
     container: { resources: { cpu: "0.5", memory: 1Gi } }
 
   knowledge:
@@ -128,7 +129,8 @@ services:
         - { id: refund, name: Remboursement, description: Évalue une demande de remboursement selon la politique }
     env:
       <<: *common
-      EMBEDDED_MCP: "true"        # 6.4 : MCP Commandes dans le conteneur ; 6.5 : toolbox
+      EMBEDDED_MCP: "true"        # 6.4 : MCP Commandes dans le conteneur, tant que la toolbox n'existe pas
+      TOOLS_GATEWAY_URL: ${TOOLBOX_SHOPASSIST_TOOLS_MCP_ENDPOINT}   # 6.5 : écrit par make azure-toolbox
     container: { resources: { cpu: "0.5", memory: 1Gi } }
 
   analyst:

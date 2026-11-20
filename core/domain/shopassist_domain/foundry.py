@@ -87,8 +87,8 @@ def start_embedded_mcp() -> bool:
 
     Activé par EMBEDDED_MCP=true, tant que le serveur MCP n'est pas déployé sur Container Apps derrière la toolbox
     (module 6.5). L'agent l'appelle à son adresse par défaut (TOOLS_GATEWAY_URL non défini)."""
-    if os.getenv("EMBEDDED_MCP", "false").lower() != "true":
-        return False
+    if os.getenv("EMBEDDED_MCP", "false").lower() != "true" or os.getenv("TOOLS_GATEWAY_URL"):
+        return False                      # 6.5 : toolbox définie (TOOLS_GATEWAY_URL) -> plus de MCP embarqué
     import threading
 
     import uvicorn
@@ -97,3 +97,33 @@ def start_embedded_mcp() -> bool:
     server = uvicorn.Server(uvicorn.Config(app(), host="127.0.0.1", port=8100, log_level="warning"))
     threading.Thread(target=server.run, daemon=True, name="mcp-commandes").start()
     return True
+
+
+# --- Toolbox Foundry (module 6.5) ---------------------------------------------------------------------------------
+# Les agents Commandes et Remboursement appellent le serveur MCP Commandes à travers la toolbox du projet
+# ({projet}/toolboxes/{nom}/mcp?api-version=v1, jeton Entra https://ai.azure.com). La toolbox ne relaie pas
+# l'en-tête du client : le serveur MCP fait confiance à l'appelant authentifié, et c'est l'agent qui vérifie que
+# l'outil vise bien le client de la conversation (lu dans le message A2A).
+AI_SCOPE = "https://ai.azure.com/.default"
+OWN_CUSTOMER_ONLY = "Accès refusé : je ne peux consulter que les commandes du compte du client connecté."
+NO_CUSTOMER = "Identité du client absente : appel refusé."
+
+
+def is_toolbox_url(url: str | None) -> bool:
+    return bool(url) and "/toolboxes/" in url
+
+
+def toolbox_tool(available: list[str], name: str) -> str:
+    """Nom exposé par la toolbox (« {label}.{outil} ») pour un outil MCP, ou le nom tel quel."""
+    if name in available:
+        return name
+    return next((t for t in available if t.endswith("." + name) or t.endswith("___" + name)), name)
+
+
+def caller_check(args: dict, caller: str | None) -> str | None:
+    """Message de refus si l'outil vise un autre client que celui de la conversation (None si l'appel est permis)."""
+    if "customer_id" not in args:
+        return None
+    if not caller:
+        return NO_CUSTOMER
+    return None if args["customer_id"] == caller else OWN_CUSTOMER_ONLY
