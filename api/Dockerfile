@@ -1,5 +1,7 @@
 # Image officielle Python via le miroir ECR Public : pas de limite de téléchargement Docker Hub dans CodeBuild
-FROM public.ecr.aws/docker/library/python:3.12-slim
+# Azure (ACR Tasks) : --build-arg BASE_IMAGE=<registre>/base/python:3.12-slim (évite la limite de débit d'ECR Public)
+ARG BASE_IMAGE=public.ecr.aws/docker/library/python:3.12-slim
+FROM ${BASE_IMAGE}
 # Correctifs de sécurité de l'image de base (le scan Trivy du pipeline bloque les vulnérabilités HIGH corrigées)
 RUN apt-get update && apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/*
 COPY core /src/core

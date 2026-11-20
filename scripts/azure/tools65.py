@@ -63,6 +63,28 @@ def project_principal() -> str:
     return az("resource", "show", "--ids", pid, "--query", "identity.principalId")
 
 
+BASE_REPO, BASE_TAG = "base/python", "3.12-slim"
+
+
+def base_image(acr: str, server: str) -> str:
+    """Image de base python:3.12-slim copiée une fois dans le registre (az acr import) : les builds ACR Tasks ne
+    tirent plus d'ECR Public, dont la limite de débit (toomanyrequests) peut tomber pendant un tournage."""
+    tags = az("acr", "repository", "show-tags", "-n", acr, "--repository", BASE_REPO, check=False) or []
+    if BASE_TAG not in tags:
+        az("acr", "import", "-n", acr, "--source", f"public.ecr.aws/docker/library/python:{BASE_TAG}",
+           "--image", f"{BASE_REPO}:{BASE_TAG}")
+        say(f"+ Image de base python:{BASE_TAG} importée dans le registre")
+    return f"{server}/{BASE_REPO}:{BASE_TAG}"
+
+
+def acr_build(acr: str, server: str, image: str, dockerfile: str) -> None:
+    res = subprocess.run(["az", "acr", "build", "-r", acr, "-t", image, "-f", dockerfile, "--build-arg",
+                          f"BASE_IMAGE={base_image(acr, server)}", ".", "--no-logs", "-o", "none"],
+                         cwd=ROOT, capture_output=True, text=True)
+    if res.returncode:
+        raise SystemExit(mask((res.stderr.strip().splitlines() or ["échec de la construction"])[-1]))
+
+
 def image_tag() -> str:
     res = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, capture_output=True, text=True)
     return res.stdout.strip() or "dev"
@@ -89,7 +111,16 @@ def app_registration() -> tuple[str, str]:
                     "--query", "appId")
         say(f"+ Inscription d'application {APP_REG} (audience du serveur MCP, aucun secret)")
     uri = f"api://{app_id}"
-    az("ad", "app", "update", "--id", app_id, "--identifier-uris", uri, "--set", "api.requestedAccessTokenVersion=2")
+    # Jetons v2 (émetteur …/v2.0, audience = appId) et URI d'identifiant, en un seul PATCH Microsoft Graph :
+    # « az ad app update --set api.requestedAccessTokenVersion=2 » échoue quand l'objet api est encore vide.
+    object_id = az("ad", "app", "show", "--id", app_id, "--query", "id")
+    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+        json.dump({"identifierUris": [uri], "api": {"requestedAccessTokenVersion": 2}}, f)
+    try:
+        az("rest", "--method", "patch", "--uri", f"https://graph.microsoft.com/v1.0/applications/{object_id}",
+           "--headers", "Content-Type=application/json", "--body", f"@{f.name}")
+    finally:
+        os.unlink(f.name)
     if not az("ad", "sp", "list", "--filter", f"appId eq '{app_id}'", "--query", "[0].id"):
         az("ad", "sp", "create", "--id", app_id)
     return app_id, uri
@@ -122,11 +153,7 @@ def mcp_deploy(_a) -> None:
     acr, server = registry()
     tag = image_tag()
     say(f"Image {MCP_IMAGE}:{tag} construite dans le registre (ACR Tasks)…")
-    res = subprocess.run(["az", "acr", "build", "-r", acr, "-t", f"{MCP_IMAGE}:{tag}", "-f",
-                          "mcp-servers/orders/Dockerfile", ".", "--no-logs", "-o", "none"],
-                         cwd=ROOT, capture_output=True, text=True)
-    if res.returncode:
-        raise SystemExit(mask((res.stderr.strip().splitlines() or ["échec de la construction"])[-1]))
+    acr_build(acr, server, f"{MCP_IMAGE}:{tag}", "mcp-servers/orders/Dockerfile")
     say(f"+ Image {MCP_IMAGE}:{tag}")
 
     ensure_env()
@@ -153,8 +180,13 @@ def mcp_check(_a) -> None:
     """Vérification filmable : sans jeton → 401 ; santé du conteneur (sonde interne) inchangée."""
     import httpx
     fqdn = az("containerapp", "show", "-n", MCP_APP, "-g", RG, "--query", "properties.configuration.ingress.fqdn")
-    r = httpx.post(f"https://{fqdn}/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, timeout=60)
-    say(f"Appel anonyme de {MCP_APP} → HTTP {r.status_code} ({'refusé, jeton Entra exigé' if r.status_code == 401 else 'inattendu'})")
+    try:   # 0 réplique : le premier appel réveille l'application (20 à 60 s)
+        r = httpx.post(f"https://{fqdn}/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+                       headers={"Accept": "application/json, text/event-stream"}, timeout=180)
+    except httpx.HTTPError as exc:
+        raise SystemExit(f"Appel anonyme de {MCP_APP} : pas de réponse ({type(exc).__name__}), relancer dans 1 min")
+    verdict = "refusé, jeton Entra exigé" if r.status_code == 401 else "inattendu : authentification non active ?"
+    say(f"Appel anonyme de {MCP_APP} → HTTP {r.status_code} ({verdict})")
 
 
 # --- 6.5 : toolbox --------------------------------------------------------------------------------------------
