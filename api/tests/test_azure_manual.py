@@ -33,3 +33,25 @@ def test_tableau_des_deploiements_lisible():
 def test_modeles_du_cours_en_data_zone():
     assert set(manual6.MODELS) == {"chat-main-eu", "chat-small-eu", "embed-eu"}
     assert manual6.SKU == "DataZoneStandard"
+
+
+def test_verdict_guardrail_bloque_et_annote():
+    blocked = {"error": {"code": "content_filter", "innererror": {"content_filter_result": {
+        "jailbreak": {"detected": True, "filtered": True}, "hate": {"filtered": False, "severity": "safe"}}}}}
+    assert manual6.verdict(400, blocked) == ("BLOQUÉ", ["attaque directe (bloqué)"])
+    blocklist = {"error": {"code": "content_filter", "innererror": {"content_filter_result": {
+        "custom_blocklists": {"filtered": True, "details": [{"filtered": True, "id": "cartes-bancaires"}]}}}}}
+    assert manual6.verdict(400, blocklist) == ("BLOQUÉ", ["liste de blocage"])
+    ok = {"prompt_filter_results": [{"content_filter_results": {"jailbreak": {"detected": False, "filtered": False}}}],
+          "choices": [{"content_filter_results": {"protected_material_code": {"detected": True, "filtered": False}}}]}
+    assert manual6.verdict(200, ok) == ("répondu, annoté", ["protected_material_code (signalé)"])
+
+
+def test_guardrail_controles_et_liste():
+    body = manual6.guardrail_body()["properties"]
+    names = {f["name"] for f in body["contentFilters"]}
+    assert {"Jailbreak", "Indirect Attack", "Task Adherence"} <= names
+    assert [b["source"] for b in body["customBlocklists"]] == ["Prompt", "Completion"]
+    import re
+    assert re.search(manual6.CARD_REGEX, "ma carte 4970 1012 3456 7890 merci")
+    assert not re.search(manual6.CARD_REGEX, "commande CMD-1001 du 12/11")
