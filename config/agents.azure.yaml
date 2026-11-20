@@ -2,7 +2,7 @@
 # FOUNDRY_PROJECT_ENDPOINT est injecté par la plateforme dans chaque hosted agent. Appels authentifiés par Entra
 # (identité de l'orchestrateur, rôle Foundry Agent Consumer sur le projet : make azure-a2a).
 agents:
-  orders:    { url: "${FOUNDRY_PROJECT_ENDPOINT}/agents/orders/endpoint/protocols/a2a", protocol: "0.3", auth: entra }
+  orders:    { url: "${FOUNDRY_PROJECT_ENDPOINT}/agents/orders/endpoint/protocols/a2a", protocol: "1.0", auth: entra }   # passerelle : 1.0 seulement, traduit en 0.3 dans le conteneur
   knowledge: { url: "${FOUNDRY_PROJECT_ENDPOINT}/agents/knowledge/endpoint/protocols/a2a", protocol: "1.0", auth: entra }
   refund:    { url: "${FOUNDRY_PROJECT_ENDPOINT}/agents/refund/endpoint/protocols/a2a", protocol: "1.0", auth: entra }
   analyst:   { url: "${FOUNDRY_PROJECT_ENDPOINT}/agents/analyst/endpoint/protocols/a2a", protocol: "1.0", auth: entra }

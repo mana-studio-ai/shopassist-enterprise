@@ -4,6 +4,7 @@ Le même conteneur sert de hosted agent Foundry et d'agent Agent Runtime (adapta
 """
 from __future__ import annotations
 
+import json
 import os
 import uuid
 
@@ -47,8 +48,28 @@ def session_context(request: Request):
     return context.attach(baggage.set_baggage("session.id", sid))
 
 
+CUSTOMER_HEADER = "x-client-customer-id"   # hosted agents Foundry : seuls les en-têtes x-client-* traversent la passerelle
+
+
+async def read_body(request: Request) -> dict:
+    """Corps JSON ({"customer_id", "question"} ou {"resume"…}), ou texte brut (azd ai agent invoke, playground Foundry).
+
+    En texte brut, le texte est la question et le client vient de l'en-tête x-client-customer-id.
+    """
+    raw = (await request.body()).decode("utf-8", "replace").strip()
+    try:
+        body = json.loads(raw) if raw else {}
+    except ValueError:
+        body = None
+    if not isinstance(body, dict):
+        body = {"question": raw}
+    if request.headers.get(CUSTOMER_HEADER) and not body.get("customer_id"):
+        body["customer_id"] = request.headers[CUSTOMER_HEADER]
+    return body
+
+
 async def invocations(request: Request) -> JSONResponse:
-    body = await request.json()
+    body = await read_body(request)
     token, customer = authenticated_customer(request, body)
     if customer:
         body["customer_id"] = customer
@@ -77,6 +98,9 @@ async def _invoke(body: dict) -> JSONResponse:
         else:
             return JSONResponse({"thread_id": thread_id, "error": "Aucune demande en attente pour ce fil."},
                                 status_code=409)
+    elif not body.get("question") or not body.get("customer_id"):
+        return JSONResponse({"thread_id": thread_id, "error": "Requête incomplète : question et client attendus "
+                             f"(JSON customer_id/question, ou texte + en-tête {CUSTOMER_HEADER})."}, status_code=400)
     else:
         out = await GRAPH.ainvoke(initial_state(body["customer_id"], body["question"]), cfg)
     pending = out["__interrupt__"][0].value if "__interrupt__" in out else None

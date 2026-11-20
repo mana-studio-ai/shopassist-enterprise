@@ -153,7 +153,10 @@ async def call_agent(url: str, text: str, customer_id: str, timeout_s: float | N
     try:
         target, http = agent_http_client(url, customer_id, timeout_s, auth)
         client = await make_client(target, http, pin_url=target != url or auth in ("aws-sigv4", "entra"))
-        request = SendMessageRequest(message=new_text_message(text, role=Role.ROLE_USER))
+        message = new_text_message(text, role=Role.ROLE_USER)
+        if auth == "entra":       # Foundry : la passerelle A2A ne relaie pas x-client-* -> client dans les métadonnées
+            message.metadata.update({"customer_id": customer_id})
+        request = SendMessageRequest(message=message)
         parts: list[str] = []
         data: dict = {}
         async for event in client.send_message(request):
