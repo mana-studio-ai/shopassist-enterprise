@@ -222,10 +222,31 @@ def gcp_armor_test(_a):
 
 
 def gcp_agent_card(a):
-    url = yaml.safe_load(catalog_path("gcp").read_text())["agents"][a.agent]["url"]
+    """8.7 : Agent Card d'un agent sur Agent Runtime (URL A2A du runtime lue dans .env, jeton Google)."""
+    name = f"GCP_AGENT_{a.agent.upper()}_URL"
+    url = next((l.split("=", 1)[1].strip().strip('"') for l in (ROOT / ".env").read_text().splitlines()
+                if l.startswith(name + "=")), os.getenv(name, ""))
+    if not url.startswith("https://"):
+        sys.exit(f"{name} absent de .env : make gcp-deploy-agents")
     token = sh("gcloud auth print-access-token")
-    r = httpx.get(f"{url.rstrip('/')}/.well-known/agent-card.json", headers={"Authorization": f"Bearer {token}"})
-    print(json.dumps(r.json(), indent=1, ensure_ascii=False))
+    r = httpx.get(url + ".well-known/agent-card.json", headers={"Authorization": f"Bearer {token}"}, timeout=120)
+    if r.status_code >= 400:
+        sys.exit(f"erreur {r.status_code} : {r.text[:200]}")
+    card = r.json()
+    if a.full:
+        print(json.dumps(card, indent=1, ensure_ascii=False))
+        return
+    iface = (card.get("supportedInterfaces") or [{}])[0]
+    short = {"name": card.get("name"), "description": card.get("description"), "version": card.get("version"),
+             "protocolVersion": card.get("protocolVersion") or iface.get("protocolVersion"),
+             "skills": [s["id"] for s in card.get("skills", [])],
+             "url": card.get("url") or iface.get("url")}
+    if card.get("securitySchemes"):
+        short["securitySchemes"] = list(card["securitySchemes"])
+    print(f"Agent Card de {a.agent} (Agent Runtime, {os.getenv('GCP_REGION', 'europe-west1')}), résumé :")
+    print(json.dumps(short, indent=1, ensure_ascii=False))
+    engine = url.rstrip("/").split("/")[-2]
+    print(f"URL A2A du runtime : https://…/reasoningEngines/{engine}/api/")
 
 
 def gcp_eval(_a):
@@ -285,7 +306,7 @@ if __name__ == "__main__":
     cmd("mc-plan-summary", mc_plan_summary, ("--env", {"default": "multicloud"}), ("--plan", {"default": "plan.tfplan"}))
     cmd("gateway-tools", gateway_tools, ("--url", {"required": True}))
     cmd("gcp-armor-test", gcp_armor_test)
-    cmd("gcp-agent-card", gcp_agent_card, ("--agent", {"default": "knowledge"}))
+    cmd("gcp-agent-card", gcp_agent_card, ("--agent", {"default": "orders"}), ("--full", {"action": "store_true"}))
     cmd("gcp-eval", gcp_eval)
     cmd("chat", chat_cli, ("--user", {"default": "C001", "type": lambda u: CUSTOMERS.get(u, u)}))
     cmd("flood", flood, ("--agent", {"default": "analyst"}), ("--count", {"type": int, "default": 60}))
