@@ -8,6 +8,10 @@ terraform {
   }
 }
 variable "name" { type = string }
+variable "project_name" {
+  type    = string
+  default = null
+}
 variable "resource_group_name" { type = string }
 variable "location" { type = string }
 variable "deployment_type" {
@@ -55,7 +59,7 @@ resource "azurerm_cognitive_account" "foundry" {
 
 resource "azapi_resource" "project" {
   type      = "Microsoft.CognitiveServices/accounts/projects@2025-06-01"
-  name      = var.name
+  name      = coalesce(var.project_name, var.name)
   parent_id = azurerm_cognitive_account.foundry.id
   location  = var.location
   identity { type = "SystemAssigned" }
@@ -177,4 +181,4 @@ output "account_id" { value = azurerm_cognitive_account.foundry.id }
 output "account_name" { value = azurerm_cognitive_account.foundry.name }
 output "project_id" { value = azapi_resource.project.id }
 output "project_principal_id" { value = azapi_resource.project.identity[0].principal_id }
-output "project_endpoint" { value = "https://${azurerm_cognitive_account.foundry.custom_subdomain_name}.services.ai.azure.com/api/projects/${var.name}" }
+output "project_endpoint" { value = "https://${azurerm_cognitive_account.foundry.custom_subdomain_name}.services.ai.azure.com/api/projects/${coalesce(var.project_name, var.name)}" }
