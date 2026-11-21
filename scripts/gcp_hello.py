@@ -8,10 +8,12 @@ pas par les points d'accès régionaux comme europe-west1. GEMINI_LOCATION=globa
 # ///
 import os
 import time
+import warnings
 
 from google import genai
 from google.genai import types
 
+warnings.filterwarnings("ignore", message="Your application has authenticated")
 loc = os.getenv("GEMINI_LOCATION", "eu")
 host = {"global": "aiplatform.googleapis.com", "eu": "aiplatform.eu.rep.googleapis.com"}.get(loc, f"{loc}-aiplatform.googleapis.com")
 client = genai.Client(vertexai=True, project=os.environ["GOOGLE_CLOUD_PROJECT"], location=loc,
