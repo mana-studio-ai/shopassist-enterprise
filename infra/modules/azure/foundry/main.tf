@@ -70,11 +70,14 @@ resource "azapi_resource" "blocklist" {
   parent_id = azurerm_cognitive_account.foundry.id
   body      = { properties = { description = "Numéros de carte bancaire" } }
 }
-resource "azapi_resource" "blocklist_card" {
-  type      = "Microsoft.CognitiveServices/accounts/raiBlocklists/raiBlocklistItems@2025-06-01"
-  name      = "numero-carte"
-  parent_id = azapi_resource.blocklist.id
-  body      = { properties = { pattern = "\\b\\d(?:[ -]?\\d){12,18}\\b", isRegex = true } }
+# L'élément est ajouté par l'action addRaiBlocklistItems : le GET de contrôle d'existence d'azapi_resource sur
+# raiBlocklistItems répond 400 sans corps (constaté le 21/11/2026).
+resource "azapi_resource_action" "blocklist_card" {
+  type        = "Microsoft.CognitiveServices/accounts/raiBlocklists@2025-06-01"
+  resource_id = azapi_resource.blocklist.id
+  action      = "addRaiBlocklistItems"
+  method      = "POST"
+  body = [{ name = "numero-carte", properties = { pattern = "\\b\\d(?:[ -]?\\d){12,18}\\b", isRegex = true } }]
 }
 resource "azapi_resource" "guardrail" {
   type      = "Microsoft.CognitiveServices/accounts/raiPolicies@2025-06-01"
@@ -93,7 +96,7 @@ resource "azapi_resource" "guardrail" {
       { blocklistName = azapi_resource.blocklist.name, blocking = true, source = s }]
     }
   }
-  depends_on = [azapi_resource.blocklist_card]
+  depends_on = [azapi_resource_action.blocklist_card]
 }
 
 # 6.1 : déploiements en série (Azure refuse deux opérations simultanées sur la même ressource)
