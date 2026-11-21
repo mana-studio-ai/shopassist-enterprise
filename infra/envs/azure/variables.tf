@@ -52,3 +52,8 @@ variable "carrier_api_key" {
   default     = null
   description = "Clé fictive du transporteur (CARRIER_API_KEY de .env), écrite dans le Key Vault si activé"
 }
+variable "foundry_project_name" {
+  type        = string
+  default     = null
+  description = "Nom du projet Foundry (par défaut : <projet>-<environnement>)"
+}
