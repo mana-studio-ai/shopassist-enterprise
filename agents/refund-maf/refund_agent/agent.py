@@ -101,6 +101,8 @@ def model_id() -> str:
         return os.getenv("BEDROCK_MODEL_MAIN", "eu.amazon.nova-2-lite-v1:0")
     if provider == "foundry":
         return os.getenv("FOUNDRY_CHAT_MAIN", "chat-main-eu")
+    if provider == "gemini":
+        return os.getenv("GEMINI_MODEL_MAIN", "gemini-4-carbon")
     return "fake-refund"
 
 
@@ -119,6 +121,13 @@ def get_client():
         return FoundryChatClient(project_endpoint=os.environ["FOUNDRY_PROJECT_ENDPOINT"],
                                  model=os.getenv("FOUNDRY_CHAT_MAIN", "chat-main-eu"),
                                  credential=DefaultAzureCredential())
+    if provider == "gemini":
+        # Module 8 : Gemini par l'API compatible OpenAI d'Agent Platform (jeton du compte de service, renouvelé).
+        from agent_framework.openai import OpenAIChatClient
+        from openai import AsyncOpenAI
+        from shopassist_domain import gemini
+        client = AsyncOpenAI(base_url=gemini.openai_base_url(), api_key=gemini.async_token)
+        return OpenAIChatClient(model_id=gemini.openai_model("main"), async_client=client)
     raise ValueError(f"LLM_PROVIDER non géré par l'agent Remboursement : {provider}")
 
 
