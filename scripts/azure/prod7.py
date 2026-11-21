@@ -286,7 +286,8 @@ def apim_hours() -> float | None:
     svc = apim_get()
     if not svc:
         return None
-    created = (svc.get("systemData") or {}).get("createdAt") or svc["properties"].get("createdAtUtc")
+    # createdAtUtc = création du service ; systemData.createdAt garde la date de la première ressource du même nom
+    created = svc["properties"].get("createdAtUtc") or (svc.get("systemData") or {}).get("createdAt")
     start = datetime.fromisoformat(created.replace("Z", "+00:00")) if created else datetime.now(timezone.utc)
     if start.tzinfo is None:
         start = start.replace(tzinfo=timezone.utc)
@@ -458,7 +459,7 @@ def terraform(*args: str, stream=None) -> int:
         env["TF_VAR_carrier_api_key"] = env.get("TF_VAR_carrier_api_key") or env_value("CARRIER_API_KEY")
     except SystemExit:
         pass
-    proc = subprocess.Popen(["terraform", f"-chdir={TF_DIR}", *args, "-no-color", "-input=false"], env=env,
+    proc = subprocess.Popen(["terraform", f"-chdir={TF_DIR}", args[0], "-no-color", "-input=false", *args[1:]], env=env,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     errors = []
     for line in proc.stdout:
