@@ -4,6 +4,7 @@ terraform {
   required_version = ">= 1.11"
   required_providers {
     azurerm = { source = "hashicorp/azurerm", version = "~> 4.50" }
+    azapi   = { source = "Azure/azapi" }
   }
 }
 variable "name" {
@@ -34,6 +35,13 @@ resource "azurerm_search_service" "this" {
   authentication_failure_mode   = "http401WithBearerChallenge"
   public_network_access_enabled = true
   tags                          = var.tags
+}
+# 7.6 : Foundry IQ exige le classement sémantique (« Knowledge Base requires Semantic Search »). azurerm refuse
+# semantic_search_sku sur le niveau Free ; l'API Azure l'accepte (offre gratuite, comme la version manuelle).
+resource "azapi_update_resource" "semantic" {
+  type        = "Microsoft.Search/searchServices@2025-05-01"
+  resource_id = azurerm_search_service.this.id
+  body        = { properties = { semanticSearch = "free" } }
 }
 resource "azurerm_role_assignment" "reader" {
   for_each             = var.readers
