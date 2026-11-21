@@ -89,3 +89,49 @@ def chat(messages: list[dict], kind: str = "main", max_tokens: int = 800, timeou
     usage = body.get("usage") or {}
     return {"text": (body["choices"][0]["message"].get("content") or "").strip(), "model": model(kind),
             "usage": {"inputTokens": usage.get("prompt_tokens", 0), "outputTokens": usage.get("completion_tokens", 0)}}
+
+
+SKIP_SIGNATURE = "skip_thought_signature_validator"   # valeur documentée par Google pour un historique sans signature
+
+
+def _with_signatures(body: dict) -> dict:
+    """Ajoute une signature aux appels d'outils de l'historique qui n'en ont pas (clients OpenAI génériques)."""
+    for message in body.get("messages") or []:
+        if message.get("role") == "assistant":
+            for call in message.get("tool_calls") or []:
+                call.setdefault("extra_content", {}).setdefault("google", {}).setdefault("thought_signature", SKIP_SIGNATURE)
+    return body
+
+
+def openai_http_client():
+    """Client HTTP (httpx) pour AsyncOpenAI : complète les thought_signature avant l'envoi à Gemini."""
+    import json
+
+    import httpx
+
+    class SignatureTransport(httpx.AsyncBaseTransport):
+        def __init__(self):
+            self.inner = httpx.AsyncHTTPTransport()
+
+        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+            if request.method == "POST" and request.url.path.endswith("/chat/completions"):
+                body = _with_signatures(json.loads(await request.aread()))
+                content = json.dumps(body).encode()
+                headers = {k: v for k, v in request.headers.items() if k.lower() != "content-length"}
+                request = httpx.Request(request.method, request.url, headers=headers, content=content,
+                                        extensions=request.extensions)
+            return await self.inner.handle_async_request(request)
+
+        async def aclose(self):
+            await self.inner.aclose()
+
+    class KeepOpenClient(httpx.AsyncClient):
+        """Strands ouvre et ferme un client OpenAI à chaque appel : le client HTTP partagé reste ouvert."""
+
+        async def aclose(self):
+            return None
+
+        async def __aexit__(self, *exc):
+            return None
+
+    return KeepOpenClient(transport=SignatureTransport(), timeout=httpx.Timeout(120.0))

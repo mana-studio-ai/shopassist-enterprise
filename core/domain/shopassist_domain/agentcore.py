@@ -255,6 +255,15 @@ class PingMiddleware:
                 names = {k.lower() for k, _ in scope.get("headers", [])}
                 if (customer := customer_from_metadata(body)) and FOUNDRY_CUSTOMER_HEADER.encode() not in names:
                     scope["headers"] = [*scope.get("headers", []), (FOUNDRY_CUSTOMER_HEADER.encode(), customer.encode())]
+        elif scope["type"] == "http" and scope.get("method") == "POST" and os.getenv("CLOUD") == "gcp":
+            # Agent Runtime (module 8.5) : en-têtes x-* non relayés -> client lu dans les métadonnées du message
+            names = {k.lower() for k, _ in scope.get("headers", [])}
+            if not names & {CUSTOMER_HEADER.encode(), AGENTCORE_CUSTOMER_HEADER.lower().encode(), FOUNDRY_CUSTOMER_HEADER.encode()}:
+                from .a2a_compat import _replay, customer_from_metadata, read_body
+                body = await read_body(receive)
+                receive = _replay(body)
+                if customer := customer_from_metadata(body):
+                    scope = {**scope, "headers": [*scope.get("headers", []), (FOUNDRY_CUSTOMER_HEADER.encode(), customer.encode())]}
         if scope["type"] == "http" and scope.get("path") in ("/ping", "/readiness") and scope.get("method") in ("GET", "HEAD"):
             body = json.dumps({"status": "Healthy", "time_of_last_update": int(time.time())}).encode()
             await send({"type": "http.response.start", "status": 200,

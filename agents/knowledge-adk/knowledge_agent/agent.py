@@ -3,7 +3,8 @@
 Recherche (`search_knowledge`) selon KNOWLEDGE_BACKEND :
 - `local` (défaut) : base documentaire du dépôt (docs/knowledge), copiée dans l'image ;
 - `bedrock-kb` : Bedrock Knowledge Bases (API Retrieve, KNOWLEDGE_BASE_ID), module 4 ;
-- `foundry-iq` : base Foundry IQ sur Azure AI Search (SEARCH_ENDPOINT, KNOWLEDGE_BASE_NAME), module 6, jeton Entra.
+- `foundry-iq` : base Foundry IQ sur Azure AI Search (SEARCH_ENDPOINT, KNOWLEDGE_BASE_NAME), module 6, jeton Entra ;
+- `rag-engine` : corpus RAG Engine d'Agent Platform (RAG_CORPUS, nom complet de la ressource), module 8.
 """
 from __future__ import annotations
 
@@ -93,11 +94,51 @@ def search_foundry_iq(query: str, post=None) -> list[dict]:
     return out[:3]
 
 
+def _gcp_token() -> str:
+    """Jeton OAuth du compte de service (Agent Runtime) ou des ADC du poste."""
+    import google.auth
+    from google.auth.transport.requests import Request
+    global _CREDS
+    if _CREDS is None:
+        _CREDS, _ = google.auth.default(scopes=["https://www.googleapis.com/auth/cloud-platform"])
+    if not _CREDS.valid:
+        _CREDS.refresh(Request())
+    return _CREDS.token
+
+
+_CREDS = None
+
+
+def search_rag_engine(query: str, post=None) -> list[dict]:
+    """Recherche dans le corpus RAG Engine (API retrieveContexts) : les 3 meilleurs extraits, avec leur fichier source."""
+    corpus = os.environ["RAG_CORPUS"]          # projects/<p>/locations/<région>/ragCorpora/<id>
+    parent = corpus.split("/ragCorpora/")[0]
+    region = parent.rsplit("/", 1)[-1]
+    if post is None:
+        import httpx
+
+        def post(url, body):
+            r = httpx.post(url, json=body, timeout=30, headers={"Authorization": f"Bearer {_gcp_token()}"})
+            r.raise_for_status()
+            return r.json()
+    res = post(f"https://{region}-aiplatform.googleapis.com/v1/{parent}:retrieveContexts",
+               {"vertex_rag_store": {"rag_resources": [{"rag_corpus": corpus}]},
+                "query": {"text": query, "rag_retrieval_config": {"top_k": 3}}})
+    out = []
+    for c in res.get("contexts", {}).get("contexts", []):
+        src = c.get("sourceDisplayName") or c.get("sourceUri", "kb").rsplit("/", 1)[-1]
+        out.append({"source": src, "section": "", "text": c.get("text", ""), "score": round(float(c.get("score", 0)), 3)})
+    return out
+
+
 def search_knowledge(query: str) -> dict:
     """Recherche dans les politiques de la boutique et les fiches produits. Renvoie les extraits avec leur source."""
     started = time.perf_counter()
     if os.getenv("KNOWLEDGE_BACKEND", "local") == "bedrock-kb":
         return {"results": search_bedrock_kb(query), "backend": "bedrock-kb",
+                "elapsed_ms": round((time.perf_counter() - started) * 1000, 1)}
+    if os.getenv("KNOWLEDGE_BACKEND", "local") == "rag-engine":
+        return {"results": search_rag_engine(query), "backend": "rag-engine",
                 "elapsed_ms": round((time.perf_counter() - started) * 1000, 1)}
     if os.getenv("KNOWLEDGE_BACKEND", "local") == "foundry-iq":
         return {"results": search_foundry_iq(query), "backend": "foundry-iq",
@@ -137,12 +178,33 @@ class FakeKnowledgeLlm(BaseLlm):
         yield LlmResponse(content=types.Content(role="model", parts=[types.Part(function_call=call)]))
 
 
+def gemini_model(name: str):
+    """Gemini via Agent Platform. GEMINI_LOCATION=eu : point d'accès multirégional européen
+    (aiplatform.eu.rep.googleapis.com), les modèles Gemini 4 n'étant pas proposés dans europe-west1 (nov. 2026)."""
+    location = os.getenv("GEMINI_LOCATION", "eu")
+    if location != "eu":
+        return name
+    from functools import cached_property
+    from google import genai
+    from google.adk.models.google_llm import Gemini
+
+    class EuGemini(Gemini):
+        @cached_property
+        def api_client(self) -> genai.Client:
+            return genai.Client(vertexai=True, location="eu",
+                                project=os.getenv("GOOGLE_CLOUD_PROJECT") or os.getenv("GCP_PROJECT"),
+                                http_options=types.HttpOptions(base_url="https://aiplatform.eu.rep.googleapis.com/",
+                                                                retry_options=types.HttpRetryOptions(attempts=5)))
+
+    return EuGemini(model=name)
+
+
 def get_model():
     provider = os.getenv("LLM_PROVIDER", "fake")
     if provider == "fake":
         return FakeKnowledgeLlm()
     if provider == "gemini":
-        return os.getenv("GEMINI_MODEL_MAIN", "gemini-2.5-pro")
+        return gemini_model(os.getenv("GEMINI_MODEL_MAIN", "gemini-2.5-pro"))
     if provider == "bedrock":
         # L'ADK passe par LiteLLM pour les modèles hors Gemini (API Converse de Bedrock, identifiants AWS du poste).
         from google.adk.models.lite_llm import LiteLlm

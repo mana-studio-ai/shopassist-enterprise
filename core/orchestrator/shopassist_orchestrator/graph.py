@@ -110,10 +110,20 @@ def route_with_foundry(question: str) -> tuple[Intent | None, str, dict]:
     return (word.group() if word else None), r["model"], r["usage"]   # type: ignore[return-value]
 
 
+def route_with_gemini(question: str) -> tuple[Intent | None, str, dict]:
+    """Routage par le petit modèle Gemini (module 8), API compatible OpenAI d'Agent Platform."""
+    from shopassist_domain import gemini
+    r = gemini.chat([{"role": "system", "content": ROUTER_PROMPT}, {"role": "user", "content": question}],
+                    kind="small", max_tokens=256, temperature=0,
+                    reasoning_effort="low")   # Gemini 4 : les tokens de réflexion comptent dans max_tokens
+    word = re.search(r"orders|knowledge|refund|analyst", r["text"].lower())
+    return (word.group() if word else None), r["model"], r["usage"]   # type: ignore[return-value]
+
+
 async def route(state: State) -> dict:
     step: dict = {"step": "route"}
     intent: Intent | None = None
-    if router := {"bedrock": route_with_bedrock, "foundry": route_with_foundry}.get(os.getenv("LLM_PROVIDER", "fake")):
+    if router := {"bedrock": route_with_bedrock, "foundry": route_with_foundry, "gemini": route_with_gemini}.get(os.getenv("LLM_PROVIDER", "fake")):
         try:
             intent, model, usage = await asyncio.to_thread(router, state["question"])
             step.update(model=model, tokens=usage, cost_eur=cost_eur(model, usage))

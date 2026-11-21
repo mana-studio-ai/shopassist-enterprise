@@ -411,8 +411,11 @@ azure-after-terraform: ## 7.6 💶 Après terraform apply : azd, index, agents, 
 gcp-hello:            ## 8.2 Gemini principal et petit sur le point d'accès européen (eu)
 	uv run scripts/gcp_hello.py
 
+gcp-deploy-knowledge: ## 8.5 Agent Connaissance sur Agent Runtime avec adk deploy agent_engine (Gemini UE, RAG Engine)
+	python3 scripts/gcp/deploy_knowledge.py
+
 gcp-deploy-agents:    ## Déploie orchestrateur, Commandes, Remboursement, Analyste sur Agent Runtime (SDK agentplatform)
-	agents/knowledge-adk/.venv/bin/python scripts/gcp/deploy_agents.py
+	cd agents/knowledge-adk && uv run -q --with google-cloud-agentplatform python ../../scripts/gcp/deploy_agents.py $(if $(ONLY),--only $(ONLY))
 
 gcp-armor-test:       ## Trois prompts envoyés au modèle Model Armor (sanitizeUserPrompt)
 	$(OPS) gcp-armor-test
@@ -432,7 +435,7 @@ gcp-tunnel:           ## API locale branchée sur l'orchestrateur Agent Runtime
 	  .venv/bin/uvicorn shopassist_api.main:app --port 8080
 
 gcp-pause:            ## Pause : agents d'Agent Runtime à zéro instance minimale
-	agents/knowledge-adk/.venv/bin/python scripts/gcp/deploy_agents.py --min-instances 0
+	cd agents/knowledge-adk && uv run -q --with google-cloud-agentplatform python ../../scripts/gcp/deploy_agents.py $(if $(ONLY),--only $(ONLY)) --min-instances 0
 
 gcp-destroy-manual:   ## Détruit la version manuelle Google Cloud (le projet et le bucket de state sont conservés)
 	scripts/cloud/gcp-destroy-manual.sh
