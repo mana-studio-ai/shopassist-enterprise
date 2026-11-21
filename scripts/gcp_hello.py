@@ -7,6 +7,7 @@ pas par les points d'accès régionaux comme europe-west1. GEMINI_LOCATION=globa
 # dependencies = ["google-genai>=2.30"]
 # ///
 import os
+import time
 
 from google import genai
 from google.genai import types
@@ -17,7 +18,14 @@ client = genai.Client(vertexai=True, project=os.environ["GOOGLE_CLOUD_PROJECT"],
                       http_options=types.HttpOptions(base_url=f"https://{host}/"))
 print(f"Point d'accès : {host} (emplacement {loc})")
 for model in (os.getenv("GEMINI_MODEL_MAIN", "gemini-4-carbon"), os.getenv("GEMINI_MODEL_SMALL", "gemini-4-hydrogen")):
-    r = client.models.generate_content(model=model, contents="Réponds seulement : OK",
-                                       config=types.GenerateContentConfig(max_output_tokens=200))
+    for attempt in range(6):          # quota partagé (niveau 0) : un 429 passager se rejoue
+        try:
+            r = client.models.generate_content(model=model, contents="Réponds seulement : OK",
+                                               config=types.GenerateContentConfig(max_output_tokens=200))
+            break
+        except genai.errors.ClientError as e:
+            if e.code != 429 or attempt == 5:
+                raise
+            time.sleep(5 * (attempt + 1))
     u = r.usage_metadata
     print(f"{model:<20} {(r.text or '').strip():<4} jetons entrée={u.prompt_token_count} sortie={u.candidates_token_count}")
