@@ -55,7 +55,8 @@ def get_model():
         # Module 8 : Gemini par l'API compatible OpenAI d'Agent Platform (région européenne, jeton du compte de service).
         from strands.models.openai import OpenAIModel
         from shopassist_domain import gemini
-        return OpenAIModel(client_args={"base_url": gemini.openai_base_url(), "api_key": gemini.async_token},
+        return OpenAIModel(client_args={"base_url": gemini.openai_base_url(), "api_key": gemini.async_token,
+                                        "http_client": gemini.openai_http_client()},
                            model_id=gemini.openai_model("main"), params={"max_tokens": 2000})
     raise ValueError(f"LLM_PROVIDER non géré par l'agent Commandes : {provider}")
 

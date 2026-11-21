@@ -85,7 +85,12 @@ def az(*args: str, check: bool = True) -> dict | list | None:
             return None
         raise SystemExit(mask(az_error(res.stderr)))
     out = res.stdout.lstrip("\ufeff")
-    return json.loads(out) if out.strip() else None
+    if not out.strip():
+        return None
+    try:
+        return json.loads(out)
+    except ValueError:  # az rest renvoie parfois du texte (politique APIM en XML)
+        return out.strip()
 
 
 def account_url(path: str = "") -> str:

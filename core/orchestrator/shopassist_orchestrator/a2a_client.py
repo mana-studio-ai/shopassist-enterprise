@@ -127,7 +127,18 @@ def agent_http_client(url: str, customer_id: str, timeout_s: float, auth: str | 
         from shopassist_domain import foundry
         return url, httpx.AsyncClient(headers=headers, timeout=timeout_s,
                                       auth=foundry.entra_auth(httpx.Auth, AI_SCOPE)())
+    if auth == "gcp-oauth":   # Agent Runtime (module 8.5) : jeton OAuth du compte de service de l'orchestrateur
+        return url, httpx.AsyncClient(headers=headers, timeout=timeout_s, auth=GoogleAuth())
     return url, httpx.AsyncClient(headers=headers, timeout=timeout_s)
+
+
+class GoogleAuth(httpx.Auth):
+    """En-tête Authorization: Bearer <jeton Google>, renouvelé avant expiration (google-auth)."""
+
+    def auth_flow(self, request):
+        from shopassist_domain import gemini
+        request.headers["Authorization"] = f"Bearer {gemini.token()}"
+        yield request
 
 
 FOUNDRY_CARD_PATH = "agentCard/v1.0"   # hosted agents Foundry : carte versionnée (pas de /.well-known/ non versionné)
@@ -151,15 +162,17 @@ async def call_agent(url: str, text: str, customer_id: str, timeout_s: float | N
     En local, l'identité du client voyage dans l'en-tête x-customer-id. Sur AgentCore, l'appel est signé (SigV4) et
     l'identité passe aussi dans l'en-tête X-Amzn-Bedrock-AgentCore-Runtime-Custom-Customer-Id (liste blanche).
     """
+    if auth == "gcp-adk":
+        return await call_adk_rest(url, text, customer_id, timeout_s or 120.0)
     started = time.perf_counter()
     if timeout_s is None:     # AgentCore, Foundry : le premier appel démarre l'agent appelé (démarrage à froid)
-        timeout_s = 120.0 if (auth in ("aws-sigv4", "entra") or agentcore.is_agentcore_url(url)) else 30.0
+        timeout_s = 120.0 if (auth in ("aws-sigv4", "entra", "gcp-oauth") or agentcore.is_agentcore_url(url)) else 30.0
     target, http = url, None
     try:
         target, http = agent_http_client(url, customer_id, timeout_s, auth)
-        client = await make_client(target, http, pin_url=target != url or auth in ("aws-sigv4", "entra"), auth=auth)
+        client = await make_client(target, http, pin_url=target != url or auth in ("aws-sigv4", "entra", "gcp-oauth"), auth=auth)
         message = new_text_message(text, role=Role.ROLE_USER)
-        if auth == "entra":       # Foundry : la passerelle A2A ne relaie pas x-client-* -> client dans les métadonnées
+        if auth in ("entra", "gcp-oauth"):   # Foundry, Agent Runtime : en-têtes x-* non relayés -> client dans les métadonnées
             message.metadata.update({"customer_id": customer_id})
         request = SendMessageRequest(message=message)
         parts: list[str] = []
@@ -187,3 +200,37 @@ async def call_agent(url: str, text: str, customer_id: str, timeout_s: float | N
     finally:
         if http is not None:
             await http.aclose()
+
+
+async def call_adk_rest(url: str, text: str, customer_id: str, timeout_s: float) -> dict:
+    """Agent ADK déployé par `adk deploy agent_engine` (module 8.5) : serveur REST de l'ADK (sans route A2A),
+    joint par l'API de base du runtime. Une session par appel."""
+    started = time.perf_counter()
+    try:
+        async with httpx.AsyncClient(timeout=timeout_s, auth=GoogleAuth()) as http:
+            app = (await http.get(f"{url}list-apps")).raise_for_status().json()[0]
+            r = await http.post(f"{url}apps/{app}/users/{customer_id}/sessions", json={"customer_id": customer_id})
+            session = r.raise_for_status().json()["id"]
+            r = await http.post(f"{url}run", json={"app_name": app, "user_id": customer_id, "session_id": session,
+                                                   "new_message": {"role": "user", "parts": [{"text": text}]}})
+            events = r.raise_for_status().json()
+    except Exception as exc:
+        raise AgentUnavailable(f"{type(exc).__name__} : {safe_error(str(exc))}") from exc
+    texts, calls, usage, model = [], [], {}, None
+    for ev in events:
+        for part in (ev.get("content") or {}).get("parts") or []:
+            if part.get("text") and not part.get("thought"):
+                texts.append(part["text"])
+            if fc := part.get("functionCall"):
+                calls.append({"name": fc.get("name"), "args": fc.get("args", {})})
+            if (fr := part.get("functionResponse")) and calls:
+                resp = dict(fr.get("response") or {})
+                if "elapsed_ms" in resp:
+                    calls[-1]["latency_ms"] = resp.pop("elapsed_ms")
+                calls[-1]["output"] = _short(resp)
+        if u := ev.get("usageMetadata"):
+            usage = {"inputTokens": int(u.get("promptTokenCount") or 0),
+                     "outputTokens": int(u.get("candidatesTokenCount") or 0)}
+        model = (ev.get("customMetadata") or {}).get("model", model)
+    return {"text": (texts[-1] if texts else "").strip(), "latency_ms": round((time.perf_counter() - started) * 1000),
+            "tool_calls": calls, "usage": usage, "model": model, "steps": [], "chart_png_base64": None}

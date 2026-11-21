@@ -123,11 +123,13 @@ def get_client():
                                  credential=DefaultAzureCredential())
     if provider == "gemini":
         # Module 8 : Gemini par l'API compatible OpenAI d'Agent Platform (jeton du compte de service, renouvelé).
-        from agent_framework.openai import OpenAIChatClient
+        # agent-framework-openai 1.18 : OpenAIChatClient vise l'API Responses ; Gemini expose Chat Completions.
+        from agent_framework.openai import OpenAIChatCompletionClient
         from openai import AsyncOpenAI
         from shopassist_domain import gemini
-        client = AsyncOpenAI(base_url=gemini.openai_base_url(), api_key=gemini.async_token)
-        return OpenAIChatClient(model_id=gemini.openai_model("main"), async_client=client)
+        client = AsyncOpenAI(base_url=gemini.openai_base_url(), api_key=gemini.async_token,
+                             http_client=gemini.openai_http_client())
+        return OpenAIChatCompletionClient(model=gemini.openai_model("main"), async_client=client)
     raise ValueError(f"LLM_PROVIDER non géré par l'agent Remboursement : {provider}")
 
 
