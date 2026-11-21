@@ -77,6 +77,10 @@ class RemoteOrchestrator:
             # managée de l'API (rôle Foundry Agent Consumer sur le projet). Le fil suit thread_id dans le corps.
             from shopassist_domain import foundry
             return self.url, {}, foundry.entra_auth(httpx.Auth, foundry.AI_SCOPE)()
+        if "aiplatform.googleapis.com/reasoningEngines/" in self.url:
+            # Agent Runtime (module 8.8) : API de base du runtime (…/api), jeton du compte de service de l'API.
+            from shopassist_orchestrator.a2a_client import GoogleAuth
+            return f"{self.url}/invocations", {}, GoogleAuth()
         return f"{self.url}/invocations", ({"Authorization": f"Bearer {self.token}"} if self.token else {}), None
 
     async def ainvoke(self, payload, cfg: dict) -> dict:

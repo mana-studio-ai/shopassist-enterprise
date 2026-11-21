@@ -417,6 +417,15 @@ gcp-deploy-knowledge: ## 8.5 Agent Connaissance sur Agent Runtime avec adk deplo
 gcp-deploy-agents:    ## Déploie orchestrateur, Commandes, Remboursement, Analyste sur Agent Runtime (SDK agentplatform)
 	cd agents/knowledge-adk && uv run -q --with google-cloud-agentplatform python ../../scripts/gcp/deploy_agents.py $(if $(ONLY),--only $(ONLY))
 
+gcp-memory:           ## 8.6 Branche la Memory Bank du runtime de l'orchestrateur (MEMORY_BANK_ENGINE, mise à jour)
+	cd agents/knowledge-adk && uv run -q --with google-cloud-agentplatform python ../../scripts/gcp/memory.py
+
+gcp-deploy-api:       ## 8.8 API sur Cloud Run (image Cloud Build, compte de service dédié), branchée sur l'orchestrateur
+	python3 scripts/gcp/deploy_api.py
+
+gcp-deploy-console:   ## 8.8 Console sur Firebase Hosting, backend gcp = l'API Cloud Run
+	python3 scripts/gcp/deploy_console.py
+
 gcp-armor-test:       ## Trois prompts envoyés au modèle Model Armor (sanitizeUserPrompt)
 	$(OPS) gcp-armor-test
 
