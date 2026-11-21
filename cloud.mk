@@ -408,6 +408,9 @@ azure-after-terraform: ## 7.6 💶 Après terraform apply : azd, index, agents, 
 	@echo "Suite (à filmer) : make azure-agents-deploy, puis make azure-scenarios"
 
 # --- Google Cloud (modules 8 et 9) ---------------------------------------------------------------------
+gcp-hello:            ## 8.2 Gemini principal et petit sur le point d'accès européen (eu)
+	uv run scripts/gcp_hello.py
+
 gcp-deploy-agents:    ## Déploie orchestrateur, Commandes, Remboursement, Analyste sur Agent Runtime (SDK agentplatform)
 	agents/knowledge-adk/.venv/bin/python scripts/gcp/deploy_agents.py
 
