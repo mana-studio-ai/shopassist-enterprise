@@ -84,7 +84,8 @@ def az(*args: str, check: bool = True) -> dict | list | None:
         if not check:
             return None
         raise SystemExit(mask(az_error(res.stderr)))
-    return json.loads(res.stdout) if res.stdout.strip() else None
+    out = res.stdout.lstrip("\ufeff")
+    return json.loads(out) if out.strip() else None
 
 
 def account_url(path: str = "") -> str:

@@ -4,7 +4,8 @@ RUN apt-get update && apt-get upgrade -y --no-install-recommends && rm -rf /var/
 COPY core /src/core
 COPY config /src/config
 # Extra « azure » : traces LangGraph vers Application Insights (7.4)
-RUN pip install --no-cache-dir /src/core/domain "/src/core/orchestrator[azure]"
+# pip (résolveur) plante sur une métadonnée de langchain-azure-ai 1.2.0 (InvalidVersion: opentelemetry) ; uv la tolère
+RUN pip install --no-cache-dir uv && uv pip install --system --no-cache /src/core/domain "/src/core/orchestrator[azure]"
 # Port 8088 imposé par la spec des hosted agents Foundry (la plateforme peut aussi fournir PORT, qui reste prioritaire)
 ENV AGENTS_CATALOG=/src/config/agents.azure.yaml PORT=8088
 EXPOSE 8088
