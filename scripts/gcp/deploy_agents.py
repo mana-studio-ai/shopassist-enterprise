@@ -121,6 +121,7 @@ for name in args.only:
     if name == "orchestrator":
         for agent in ("orders", "knowledge", "refund", "analyst"):
             variables[f"GCP_AGENT_{agent.upper()}_URL"] = env(f"GCP_AGENT_{agent.upper()}_URL", "")
+        variables["MEMORY_BANK_ENGINE"] = env("MEMORY_BANK_ENGINE", "")   # make gcp-memory (module 8.6)
     started = time.time()
     config = {"display_name": name, "description": f"ShopAssist {name} (conteneur A2A)",
               "container_spec": {"image_uri": image},

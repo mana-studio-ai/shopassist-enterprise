@@ -25,7 +25,42 @@ FOUNDRY_MEMORY_API = "2025-11-15-preview"
 
 
 def memory_id() -> str | None:
-    return os.getenv("AGENTCORE_MEMORY_ID") or os.getenv("MEMORY_STORE_NAME") or None
+    return (os.getenv("AGENTCORE_MEMORY_ID") or os.getenv("MEMORY_STORE_NAME") or os.getenv("MEMORY_BANK_ENGINE")
+            or None)
+
+
+def memory_bank() -> str | None:
+    """Memory Bank d'Agent Platform (module 8.6) : projects/…/locations/…/reasoningEngines/<id>."""
+    if os.getenv("AGENTCORE_MEMORY_ID") or os.getenv("MEMORY_STORE_NAME"):
+        return None
+    return os.getenv("MEMORY_BANK_ENGINE") or None
+
+
+def _bank(action: str, body: dict, timeout: float = 20) -> dict:
+    import httpx
+    from shopassist_domain import gemini
+    engine = memory_bank()
+    region = engine.split("/locations/")[1].split("/")[0]
+    r = httpx.post(f"https://{region}-aiplatform.googleapis.com/v1beta1/{engine}/memories:{action}", json=body,
+                   timeout=timeout, headers={"Authorization": f"Bearer {gemini.token()}"})
+    r.raise_for_status()
+    return r.json() if r.content else {}
+
+
+def _bank_retrieve(customer_id: str, question: str, counts: dict | None) -> list[str]:
+    r = _bank("retrieve", {"scope": {"user_id": _id(customer_id)},
+                           "similaritySearchParams": {"searchQuery": question, "topK": 5}})
+    found: list[str] = []
+    for item in r.get("retrievedMemories", []):
+        memory = item.get("memory") or {}
+        text = str(memory.get("fact") or "").strip()
+        if text and text not in found and usable(text, _id(customer_id)):
+            found.append(text)
+            if counts is not None:
+                topics = {t.get("managedMemoryTopic") for t in memory.get("topics") or []}
+                kind = "preferences" if "USER_PREFERENCES" in topics else "facts"
+                counts[kind] = counts.get(kind, 0) + 1
+    return found
 
 
 def foundry_store() -> str | None:
@@ -73,6 +108,8 @@ def retrieve(customer_id: str, question: str, client=None, counts: dict | None =
         return []
     if foundry_store():
         return _foundry_retrieve(customer_id, question, counts)
+    if memory_bank():
+        return _bank_retrieve(customer_id, question, counts)
     client = client or _client()
     found: list[str] = []
     for kind, template in NAMESPACES.items():
@@ -128,6 +165,10 @@ def store(customer_id: str, session_id: str, question: str, client=None) -> bool
     mid = memory_id()
     if not mid or not question:
         return False
+    if memory_bank():                        # génération asynchrone par Memory Bank (quelques secondes)
+        _bank("generate", {"directContentsSource": {"events": [{"content": {"role": "user", "parts": [{"text": question}]}}]},
+                           "scope": {"user_id": _id(customer_id)}})
+        return True
     if foundry_store():                      # extraction asynchrone par Foundry (environ une minute)
         _foundry("update_memories", {"scope": _id(customer_id), "items": [_user_item(question)], "update_delay": 0})
         return True
