@@ -177,6 +177,18 @@ resource "azapi_resource" "app_insights_connection" {
   schema_validation_enabled = false
 }
 
+# 7.6 : les hosted agents exigent un capability host « Agents » au niveau du compte, avec l'hébergement public activé.
+# Sans lui, les agents se créent mais leurs points d'accès répondent « Project not found ». Le portail le crée
+# automatiquement ; azurerm ne le fait pas. Une mise à jour n'est pas possible : le remplacer en cas de changement.
+resource "azapi_resource" "capability_host" {
+  type      = "Microsoft.CognitiveServices/accounts/capabilityHosts@2025-10-01-preview"
+  name      = "agents"
+  parent_id = azurerm_cognitive_account.foundry.id
+  body = { properties = { capabilityHostKind = "Agents", enablePublicHostingEnvironment = true } }
+  schema_validation_enabled = false
+  depends_on = [azapi_resource.project]
+}
+
 output "account_id" { value = azurerm_cognitive_account.foundry.id }
 output "account_name" { value = azurerm_cognitive_account.foundry.name }
 output "project_id" { value = azapi_resource.project.id }
