@@ -429,8 +429,8 @@ gcp-deploy-console:   ## 8.8 Console sur Firebase Hosting, backend gcp = l'API C
 gcp-armor-test:       ## Trois prompts envoyés au modèle Model Armor (sanitizeUserPrompt)
 	$(OPS) gcp-armor-test
 
-gcp-agent-card:       ## Agent Card d'un agent Agent Runtime : make gcp-agent-card AGENT=knowledge
-	$(OPS) gcp-agent-card --agent $(AGENT)
+gcp-agent-card:       ## 8.7 Agent Card A2A d'un agent Agent Runtime : make gcp-agent-card AGENT=orders [FULL=1]
+	$(OPS) gcp-agent-card --agent $(or $(AGENT),orders) $(if $(FULL),--full)
 
 gcp-use-gateway:      ## Fait passer les appels des agents par Agent Gateway (variable AGENT_GATEWAY_URL)
 	@url=$$(gcloud beta agent-platform gateways describe shopassist-gateway --location $(GCP_REGION) --format='value(uri)'); \
