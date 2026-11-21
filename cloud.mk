@@ -400,7 +400,10 @@ azure-tf-destroy:     ## 7.7 terraform destroy de infra/envs/azure, une ligne pa
 azure-after-terraform: ## 7.6 💶 Après terraform apply : azd, index, agents, rôles, MCP, toolbox, mémoire, traces, API, Console (hors tournage)
 	@$(MAKE) -s azure-agents-env azure-kb-upload azure-kb-create
 	@azd env set AZD_FOUNDRY_MONITORING_MODE none >/dev/null   # connexion Application Insights créée par Terraform
-	@$(MAKE) -s azure-agents-up azure-agent-roles azure-a2a azure-mcp-deploy azure-toolbox azure-memory azure-tracing
+	@$(MAKE) -s azure-agents-up azure-agent-roles azure-a2a
+	@# Registre recréé par azd : image de base importée (Docker Hub limite les tirages anonymes d'ACR Tasks)
+	@az acr import -n $$(azd env get-value AZURE_CONTAINER_REGISTRY_ENDPOINT | cut -d. -f1) --source docker.io/library/python:3.12-slim --image base/python:3.12-slim --force -o none
+	@$(MAKE) -s azure-mcp-deploy azure-toolbox azure-memory azure-tracing
 	@$(MAKE) -s azure-push-api azure-api azure-api-lock azure-console
 	@echo "Suite (à filmer) : make azure-agents-deploy, puis make azure-scenarios"
 
