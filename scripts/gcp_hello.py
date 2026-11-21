@@ -1,6 +1,7 @@
-"""Premier appel régional à Gemini (module 8.2) : uv run scripts/gcp_hello.py
+"""Premier appel à Gemini en Europe (module 8.2) : uv run scripts/gcp_hello.py
 
-Les requêtes restent dans la région europe-west1 (pas de point de terminaison global).
+Les modèles Gemini 4 sont servis par le point d'accès multirégional « eu » (traitement dans l'Union européenne),
+pas par les points d'accès régionaux comme europe-west1. GEMINI_LOCATION=global pour comparer.
 """
 # /// script
 # dependencies = ["google-genai>=2.30"]
@@ -8,9 +9,15 @@ Les requêtes restent dans la région europe-west1 (pas de point de terminaison 
 import os
 
 from google import genai
+from google.genai import types
 
-client = genai.Client(vertexai=True, project=os.environ["GOOGLE_CLOUD_PROJECT"], location="europe-west1")
-for model in (os.getenv("GEMINI_MODEL_MAIN", "gemini-2.5-pro"), os.getenv("GEMINI_MODEL_SMALL", "gemini-2.5-flash")):
-    r = client.models.generate_content(model=model, contents="Réponds seulement : OK")
+loc = os.getenv("GEMINI_LOCATION", "eu")
+host = {"global": "aiplatform.googleapis.com", "eu": "aiplatform.eu.rep.googleapis.com"}.get(loc, f"{loc}-aiplatform.googleapis.com")
+client = genai.Client(vertexai=True, project=os.environ["GOOGLE_CLOUD_PROJECT"], location=loc,
+                      http_options=types.HttpOptions(base_url=f"https://{host}/"))
+print(f"Point d'accès : {host} (emplacement {loc})")
+for model in (os.getenv("GEMINI_MODEL_MAIN", "gemini-4-carbon"), os.getenv("GEMINI_MODEL_SMALL", "gemini-4-hydrogen")):
+    r = client.models.generate_content(model=model, contents="Réponds seulement : OK",
+                                       config=types.GenerateContentConfig(max_output_tokens=200))
     u = r.usage_metadata
-    print(f"{model:<22} {r.text.strip():<4} tokens entrée={u.prompt_token_count} sortie={u.candidates_token_count}")
+    print(f"{model:<20} {(r.text or '').strip():<4} jetons entrée={u.prompt_token_count} sortie={u.candidates_token_count}")

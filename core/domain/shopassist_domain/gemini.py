@@ -1,8 +1,12 @@
 """Modèles Gemini (Google Cloud, module 8) appelés sans clé, avec les identifiants par défaut de l'application.
 
 Sur Agent Runtime ou Cloud Run, le jeton est celui du compte de service qui exécute le code ; en local, celui de
-`gcloud auth application-default login`. Les appels restent dans la région GOOGLE_CLOUD_LOCATION (europe-west1 par
-défaut) : point d'accès régional, jamais le point d'accès global.
+`gcloud auth application-default login`.
+
+Point d'accès des modèles : GEMINI_LOCATION, « eu » par défaut. Les modèles Gemini 4 ne sont pas servis par les
+points d'accès régionaux européens (europe-west1 répond 404, constaté le 21/11/2026) ; le point d'accès multirégional
+« eu » (aiplatform.eu.rep.googleapis.com) les sert, avec un traitement qui reste dans l'Union européenne. Les
+ressources (Agent Runtime, RAG Engine, Cloud Run) restent, elles, en europe-west1 (GOOGLE_CLOUD_LOCATION).
 
 Les agents qui ne sont pas écrits avec l'ADK (Strands, Agent Framework) passent par l'API compatible OpenAI
 d'Agent Platform : https://{région}-aiplatform.googleapis.com/v1/projects/{projet}/locations/{région}/endpoints/openapi
@@ -20,7 +24,17 @@ _project = None
 
 
 def location() -> str:
-    return os.getenv("GOOGLE_CLOUD_LOCATION") or os.getenv("GCP_REGION") or "europe-west1"
+    """Emplacement des modèles (eu, global ou une région)."""
+    return os.getenv("GEMINI_LOCATION", "eu")
+
+
+def api_host(loc: str | None = None) -> str:
+    loc = loc or location()
+    if loc == "global":
+        return "aiplatform.googleapis.com"
+    if loc in ("eu", "us"):
+        return f"aiplatform.{loc}.rep.googleapis.com"
+    return f"{loc}-aiplatform.googleapis.com"
 
 
 def model(kind: str = "main") -> str:
@@ -57,7 +71,7 @@ async def async_token() -> str:
 
 def openai_base_url() -> str:
     loc = location()
-    return f"https://{loc}-aiplatform.googleapis.com/v1/projects/{project()}/locations/{loc}/endpoints/openapi"
+    return f"https://{api_host(loc)}/v1/projects/{project()}/locations/{loc}/endpoints/openapi"
 
 
 def openai_model(kind: str = "main") -> str:
