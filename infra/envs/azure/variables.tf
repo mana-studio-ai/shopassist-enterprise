@@ -57,3 +57,8 @@ variable "foundry_project_name" {
   default     = null
   description = "Nom du projet Foundry (par défaut : <projet>-<environnement>)"
 }
+variable "foundry_account_name" {
+  type        = string
+  default     = null
+  description = "Nom (et sous-domaine) de la ressource Foundry (par défaut : <projet>-<environnement>-resource)"
+}

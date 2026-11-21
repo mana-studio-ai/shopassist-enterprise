@@ -45,6 +45,7 @@ module "foundry" {
   name                           = local.name
   resource_group_name            = azurerm_resource_group.this.name
   location                       = var.location
+  account_name                   = var.foundry_account_name
   project_name                   = var.foundry_project_name
   deployment_type                = var.deployment_type
   chat_main                      = var.chat_main

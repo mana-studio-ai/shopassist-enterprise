@@ -8,6 +8,10 @@ terraform {
   }
 }
 variable "name" { type = string }
+variable "account_name" {
+  type    = string
+  default = null
+}
 variable "project_name" {
   type    = string
   default = null
@@ -44,12 +48,12 @@ resource "azurerm_cognitive_account" "foundry" {
   #checkov:skip=CKV2_AZURE_22:formation, clés gérées par Microsoft
   #checkov:skip=CKV_AZURE_134:hosted agents, playground et poste de tournage (Private Endpoint démontré sur le Key Vault, 7.3)
   #checkov:skip=CKV_AZURE_236:comme la version manuelle (Foundry IQ) ; les scripts n'utilisent que des jetons Entra
-  name                          = "${var.name}-resource"
+  name                          = coalesce(var.account_name, "${var.name}-resource")
   resource_group_name           = var.resource_group_name
   location                      = var.location
   kind                          = "AIServices"
   sku_name                      = "S0"
-  custom_subdomain_name         = "${var.name}-resource"
+  custom_subdomain_name         = coalesce(var.account_name, "${var.name}-resource")
   project_management_enabled    = true
   local_auth_enabled            = true # comme la version manuelle ; les scripts n'utilisent que des jetons Entra
   public_network_access_enabled = true # hosted agents, playground et poste de tournage (7.3 : Private Endpoint en option)
