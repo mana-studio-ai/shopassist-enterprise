@@ -370,6 +370,14 @@ def kv_up(_a) -> None:
         manual6.ensure_principal_role("shopassist-api", api, "Key Vault Secrets User", kv, f"Key Vault {name}")
 
 
+def pe_ip() -> str | None:
+    """Adresse privée du Private Endpoint, lue sur sa carte réseau (customDnsConfigs est vide avec une zone DNS privée)."""
+    nic = az("network", "private-endpoint", "show", "-n", PE, "-g", RG, "--query", "networkInterfaces[0].id", check=False)
+    if not nic:
+        return None
+    return az("network", "nic", "show", "--ids", nic, "--query", "ipConfigurations[0].privateIPAddress", check=False)
+
+
 def pe_up(_a) -> None:
     name = kv_name()
     kv = az("keyvault", "show", "-n", name, "-g", RG, "--query", "id", check=False)
@@ -391,8 +399,7 @@ def pe_up(_a) -> None:
            "--connection-name", "kv", "--tags", *[f"{k}={v}" for k, v in TAGS.items()])
         az("network", "private-endpoint", "dns-zone-group", "create", "-g", RG, "--endpoint-name", PE, "-n", "default",
            "--private-dns-zone", DNS_ZONE, "--zone-name", "vault")
-    ip = az("network", "private-endpoint", "show", "-n", PE, "-g", RG,
-            "--query", "customDnsConfigs[0].ipAddresses[0]", check=False)
+    ip = pe_ip()
     say(f"+ Private Endpoint {PE} → {name} : adresse privée {ip or '?'} (≈ {PE_EUR_H} €/h)")
     az("keyvault", "update", "-n", name, "-g", RG, "--public-network-access", "Disabled")
     say("+ accès public du Key Vault coupé : il ne répond plus qu'aux adresses du VNet")
@@ -408,8 +415,7 @@ def pe_check(_a) -> None:
         say(f"DNS depuis le poste : {name}.vault.azure.net{via} → {addrs[0]} (adresse publique)")
     except OSError:
         say("DNS depuis le poste : pas de résolution")
-    ip = az("network", "private-endpoint", "show", "-n", PE, "-g", RG,
-            "--query", "customDnsConfigs[0].ipAddresses[0]", check=False)
+    ip = pe_ip()
     say(f"DNS dans le VNet (zone {DNS_ZONE}) : {name} → {ip or '?'} (adresse privée)")
     res = subprocess.run(["az", "keyvault", "secret", "show", "--vault-name", name, "-n", "carrier-api-key",
                           "--query", "name", "-o", "tsv"], capture_output=True, text=True)
@@ -619,16 +625,21 @@ def collect(n: int) -> list[dict]:
                 answer = f"(erreur {type(exc).__name__})"
             items.append({"item": {"query": row["input"], "response": plain(answer).strip(),
                                    "expected": (row.get("expected_contains") or [""])[0]}})
-            print(f"\r  réponses de l'orchestrateur : {i}/{min(n, len(rows))}", end="", flush=True)
-    print()
+            total = min(n, len(rows))
+            if i == 1 or i % 5 == 0 or i == total:
+                print(f"  réponses de l'orchestrateur : {i}/{total}", flush=True)
     return items
+
+
+# Juge des évaluateurs Foundry : chat-main-eu (gpt-5.5) échoue en erreur 500 (21/11/2026)
+JUDGE = "chat-small-eu"
 
 
 def evaluate(a) -> None:
     say(f"Jeu de référence : {a.n} questions de evals/datasets/golden.jsonl, posées à l'orchestrateur Foundry")
     items = collect(a.n)
     criteria = [{"type": "azure_ai_evaluator", "name": n, "evaluator_name": f"builtin.{n}",
-                 "initialization_parameters": {"deployment_name": "chat-main-eu"},
+                 "initialization_parameters": {"deployment_name": JUDGE},
                  "data_mapping": {"query": "{{item.query}}", "response": "{{item.response}}"}} for n, _ in EVALUATORS]
     criteria.append({"type": "string_check", "name": "contient_attendu", "input": "{{item.response}}",
                      "reference": "{{item.expected}}", "operation": "ilike"})
@@ -640,7 +651,7 @@ def evaluate(a) -> None:
         "testing_criteria": criteria})
     run = project_openai("post", f"/evals/{ev['id']}/runs", {
         "name": "orchestrateur", "data_source": {"type": "jsonl", "source": {"type": "file_content", "content": items}}})
-    say(f"Évaluation {ev['name']} lancée (juge : chat-main-eu) ; résultats dans le portail, onglet Evaluation")
+    say(f"Évaluation {ev['name']} lancée (juge : {JUDGE}) ; résultats dans le portail, onglet Evaluation")
     t0 = time.time()
     while run.get("status") in ("queued", "in_progress", "running"):
         if time.time() - t0 > 900:
@@ -648,7 +659,7 @@ def evaluate(a) -> None:
         time.sleep(10)
         run = project_openai("get", f"/evals/{ev['id']}/runs/{run['id']}")
     if run.get("status") != "completed":
-        raise SystemExit(f"Évaluation : {run.get('status')} {mask(str((run.get('error') or {}).get('message', '')))[:150]}")
+        raise SystemExit(f"Évaluation : {run.get('status')}, {mask(str((run.get('error') or {}).get('message', ''))).splitlines()[0][:110] if (run.get('error') or {}).get('message') else 'cause inconnue'}")
     labels = dict(EVALUATORS) | {"contient_attendu": "réponse attendue présente"}
     rows = []
     for res in run.get("per_testing_criteria_results") or []:
