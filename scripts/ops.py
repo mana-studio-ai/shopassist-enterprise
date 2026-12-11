@@ -292,19 +292,79 @@ def gcp_agent_card(a):
     print(f"URL A2A du runtime : https://…/reasoningEngines/{engine}/api/")
 
 
-def gcp_eval(_a):
-    """Évaluation de trajectoire avec le service d'évaluation d'Agent Platform (SDK google-cloud-agentplatform)."""
-    import pandas as pd
-    from google.cloud import agentplatform
+def trajectory_metrics(predicted: list[str], reference: list[str]) -> dict:
+    """Métriques de trajectoire (mêmes définitions que le service d'évaluation d'Agent Platform)."""
+    exact = float(predicted == reference)
+    it = iter(predicted)
+    in_order = float(all(any(p == r for p in it) for r in reference))
+    common = sum(min(predicted.count(x), reference.count(x)) for x in set(reference))
+    precision = common / len(predicted) if predicted else float(not reference)
+    recall = common / len(reference) if reference else 1.0
+    return {"trajectory_exact_match": exact, "trajectory_in_order_match": in_order,
+            "trajectory_precision": precision, "trajectory_recall": recall}
 
-    client = agentplatform.Client(project=os.environ["GCP_PROJECT"], location=os.getenv("GCP_REGION", "europe-west1"))
+
+def gcp_eval(a):
+    """Évaluation de trajectoire (module 9.5) sur l'orchestrateur Agent Runtime : le jeu de 30 questions de
+    référence, la trajectoire attendue (expected_agents), la trajectoire réelle lue dans la trace, et les scores.
+
+    Les questions partent en parallèle (Agent Runtime met les instances à l'échelle). Le détail est écrit dans
+    evals/reports/trajectory-gcp.json ; le résumé est envoyé au service d'évaluation (expérience shopassist-gcp)
+    quand le SDK google-cloud-agentplatform est disponible.
+    """
+    import asyncio
+    sys.path.insert(0, str(ROOT / "core" / "domain"))
+    dotenv = dict(l.split("=", 1) for l in (ROOT / ".env").read_text().splitlines() if "=" in l and not l.startswith("#"))
+    url = (os.getenv("GCP_AGENT_ORCHESTRATOR_URL") or dotenv["GCP_AGENT_ORCHESTRATOR_URL"]).strip('"').rstrip("/")
+    token = sh("gcloud auth print-access-token")
     rows = [json.loads(l) for l in (ROOT / "evals" / "datasets" / "golden.jsonl").read_text().splitlines() if l]
-    df = pd.DataFrame({"prompt": [r["input"] for r in rows],
-                       "reference_trajectory": [[{"tool_name": ag} for ag in r["expected_agents"]] for r in rows]})
-    agent = os.environ["GCP_ORCHESTRATOR_ENGINE"]
-    result = client.evals.evaluate(dataset=client.evals.run_inference(src=df, agent=agent),
-                                   metrics=["trajectory_exact_match", "trajectory_in_order_match", "final_response_quality"])
-    print(result.summary_metrics if hasattr(result, "summary_metrics") else result)
+    rows = rows[: a.limit] if a.limit else rows
+    sem = asyncio.Semaphore(a.parallel)
+
+    async def one(i: int, row: dict, http: httpx.AsyncClient) -> dict:
+        async with sem:
+            started = time.perf_counter()
+            try:
+                r = await http.post(f"{url}/invocations", json={"thread_id": f"eval-{i}", "customer_id": row["customer_id"],
+                                                               "question": row["input"]})
+                body = r.raise_for_status().json()
+            except Exception as exc:
+                body = {"trace": [], "answer": "", "error": type(exc).__name__}
+            predicted = [s["agent"] for s in body.get("trace", []) if s.get("step") == "a2a"]
+            return {"input": row["input"], "reference": row["expected_agents"], "predicted": predicted,
+                    "latency_s": round(time.perf_counter() - started, 1), "error": body.get("error"),
+                    **trajectory_metrics(predicted, row["expected_agents"])}
+
+    async def run_all():
+        async with httpx.AsyncClient(timeout=600, headers={"Authorization": f"Bearer {token}"}) as http:
+            return await asyncio.gather(*(one(i, r, http) for i, r in enumerate(rows)))
+
+    print(f"Jeu de référence : {len(rows)} questions, trajectoire attendue pour chacune")
+    results = asyncio.run(run_all())
+    names = ["trajectory_exact_match", "trajectory_in_order_match", "trajectory_precision", "trajectory_recall"]
+    summary = {n: round(sum(r[n] for r in results) / len(results), 2) for n in names}
+    summary["final_answer_ok"] = round(sum(1 for r in results if not r["error"]) / len(results), 2)
+    (ROOT / "evals" / "reports" / "trajectory-gcp.json").write_text(json.dumps({"summary": summary, "rows": results},
+                                                                               ensure_ascii=False, indent=1))
+    print(f"{'métrique':<28} score")
+    for k, v in summary.items():
+        print(f"{k:<28} {v:.2f}")
+    bad = [r for r in results if r["trajectory_in_order_match"] < 1]
+    for r in bad[:3]:
+        print(f"  ✗ {r['input'][:48]:<48} attendu {r['reference']} · obtenu {r['predicted'] or '—'}")
+    try:
+        import pandas as pd
+        from google.cloud import agentplatform
+        client = agentplatform.Client(project=dotenv.get("GOOGLE_CLOUD_PROJECT", "").strip('"'),
+                                      location=os.getenv("GCP_REGION", "europe-west1"))
+        df = pd.DataFrame({"prompt": [r["input"] for r in results],
+                           "predicted_trajectory": [[{"tool_name": x} for x in r["predicted"]] for r in results],
+                           "reference_trajectory": [[{"tool_name": x} for x in r["reference"]] for r in results]})
+        client.evals.evaluate(dataset=df, metrics=["trajectory_exact_match", "trajectory_in_order_match",
+                                                   "trajectory_precision", "trajectory_recall"])
+        print("Résultats envoyés au service d'évaluation d'Agent Platform")
+    except Exception as exc:
+        print(f"(service d'évaluation non utilisé : {type(exc).__name__})", file=sys.stderr)
 
 
 def chat_cli(a):
@@ -351,7 +411,7 @@ if __name__ == "__main__":
     cmd("gateway-tools", gateway_tools, ("--url", {"required": True}))
     cmd("gcp-armor-test", gcp_armor_test)
     cmd("gcp-agent-card", gcp_agent_card, ("--agent", {"default": "orders"}), ("--full", {"action": "store_true"}))
-    cmd("gcp-eval", gcp_eval)
+    cmd("gcp-eval", gcp_eval, ("--limit", {"type": int, "default": 0}), ("--parallel", {"type": int, "default": 6}))
     cmd("chat", chat_cli, ("--user", {"default": "C001", "type": lambda u: CUSTOMERS.get(u, u)}))
     cmd("flood", flood, ("--agent", {"default": "analyst"}), ("--count", {"type": int, "default": 60}))
     args = ap.parse_args()
