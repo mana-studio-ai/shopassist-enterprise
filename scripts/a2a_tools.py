@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import base64
 import json
+import os
 import sys
 from pathlib import Path
 from urllib.parse import urlparse
@@ -20,7 +21,35 @@ ROOT = Path(__file__).parents[1]
 
 
 def catalog(name: str) -> dict:
-    return yaml.safe_load((ROOT / "config" / f"agents.{name}.yaml").read_text())["agents"]
+    # ${VAR} développé comme dans l'orchestrateur (URL injectées par .env ou par make mc-wire)
+    return yaml.safe_load(os.path.expandvars((ROOT / "config" / f"agents.{name}.yaml").read_text()))["agents"]
+
+
+# Depuis le poste, les authentifications fédérées de l'orchestrateur (jeton AWS échangé) sont remplacées par
+# l'identité du développeur connecté (az login, gcloud auth application-default login, profil AWS).
+LOCAL_AUTH = {"entra-federated": "entra", "gcp-wif": "gcp-oauth", "gcp-adk-wif": "gcp-adk"}
+
+
+async def fetch_card(entry: dict) -> dict:
+    """Agent Card d'une entrée du catalogue, avec l'authentification de son cloud. Un agent ADK déployé par
+    `adk deploy` n'a pas de carte A2A : on vérifie qu'il répond, et on lit la version dans le catalogue."""
+    sys.path.insert(0, str(ROOT / "core" / "orchestrator")); sys.path.insert(0, str(ROOT / "core" / "domain"))
+    from google.protobuf.json_format import MessageToDict
+    from a2a.client import A2ACardResolver
+    from shopassist_orchestrator import a2a_client as ac
+    auth = LOCAL_AUTH.get(entry.get("auth"), entry.get("auth"))
+    url = entry["url"]
+    if auth == "gcp-adk":
+        async with httpx.AsyncClient(timeout=30, auth=ac.GoogleAuth()) as http:
+            apps = (await http.get(f"{url}list-apps")).raise_for_status().json()
+        return {"version": entry.get("card_version", "1.1.0"), "protocolVersion": "adk-rest", "skills": apps}
+    target, http = ac.agent_http_client(url, "OPS", 30, auth)
+    try:
+        path = ac.FOUNDRY_CARD_PATH if auth in ac.ENTRA_AUTHS else None
+        resolver = A2ACardResolver(http, target, path) if path else A2ACardResolver(http, target)
+        return MessageToDict(await resolver.get_agent_card())
+    finally:
+        await http.aclose()
 
 
 def check_card(entry: dict, card: dict) -> list[str]:
@@ -36,17 +65,20 @@ def check_card(entry: dict, card: dict) -> list[str]:
 
 
 def cmd_cards(a) -> int:
+    import asyncio
     fail = 0
+    required = dict(r.split("=", 1) for r in a.require or [])
     for name, entry in catalog(a.catalog).items():
+        entry = {**entry, "version": required.get(name, entry.get("version", "1.x"))}
         try:
-            card = httpx.get(entry["url"].rstrip("/") + "/.well-known/agent-card.json", timeout=5).json()
+            card = asyncio.run(fetch_card(entry))
         except Exception as e:
             print(f"FAIL {name:<10} injoignable ({e.__class__.__name__})"); fail = 1; continue
         errs = check_card(entry, card)
         status = "OK  " if not errs else "FAIL"
         fail |= bool(errs)
-        print(f"{status} {name:<10} v{card.get('version')}  skills={len(card.get('skills', []))}  auth={entry.get('auth', 'header-local')}"
-              + (f"  → {'; '.join(errs)}" if errs else ""))
+        print(f"{status} {name:<10} {entry.get('cloud', ''):<6} v{card.get('version')}  skills={len(card.get('skills', []))}"
+              f"  auth={entry.get('auth', 'header-local')}" + (f"  → {'; '.join(errs)}" if errs else ""))
     return fail
 
 
@@ -71,7 +103,8 @@ def cmd_token(a) -> int:
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
-    p = sub.add_parser("cards"); p.add_argument("--catalog", default="dev"); p.set_defaults(fn=cmd_cards)
+    p = sub.add_parser("cards"); p.add_argument("--catalog", default="dev")
+    p.add_argument("--require", action="append", help="version exigée, ex. refund=2.x (démo 10.3)"); p.set_defaults(fn=cmd_cards)
     p = sub.add_parser("spoof"); p.add_argument("--catalog", default="dev")
     p.add_argument("--url", default="https://refund-shopassist.example.net"); p.set_defaults(fn=cmd_spoof)
     p = sub.add_parser("token"); p.add_argument("jwt"); p.set_defaults(fn=cmd_token)

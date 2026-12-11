@@ -112,6 +112,9 @@ def safe_error(text: str, limit: int = 300) -> str:
 
 SigV4 = agentcore.sigv4_auth(httpx.Auth)
 AI_SCOPE = "https://ai.azure.com/.default"     # audience des points d'accès A2A des hosted agents Foundry
+ENTRA_AUTHS = ("entra", "entra-federated")       # carte versionnée Foundry, client dans les métadonnées
+GOOGLE_AUTHS = ("gcp-oauth", "gcp-wif")
+CLOUD_AUTHS = ("aws-sigv4", *ENTRA_AUTHS, *GOOGLE_AUTHS)
 
 
 def agent_http_client(url: str, customer_id: str, timeout_s: float, auth: str | None = None) -> tuple[str, httpx.AsyncClient]:
@@ -127,8 +130,14 @@ def agent_http_client(url: str, customer_id: str, timeout_s: float, auth: str | 
         from shopassist_domain import foundry
         return url, httpx.AsyncClient(headers=headers, timeout=timeout_s,
                                       auth=foundry.entra_auth(httpx.Auth, AI_SCOPE)())
+    if auth == "entra-federated":   # multi-cloud (module 10.2) : jeton AWS échangé contre un jeton Entra
+        from .federation import EntraFederatedAuth
+        return url, httpx.AsyncClient(headers=headers, timeout=timeout_s, auth=EntraFederatedAuth(AI_SCOPE))
     if auth == "gcp-oauth":   # Agent Runtime (module 8.5) : jeton OAuth du compte de service de l'orchestrateur
         return url, httpx.AsyncClient(headers=headers, timeout=timeout_s, auth=GoogleAuth())
+    if auth == "gcp-wif":     # multi-cloud (module 10.2) : jeton AWS échangé par Workload Identity Federation
+        from .federation import GcpFederatedAuth
+        return url, httpx.AsyncClient(headers=headers, timeout=timeout_s, auth=GcpFederatedAuth())
     return url, httpx.AsyncClient(headers=headers, timeout=timeout_s)
 
 
@@ -148,7 +157,7 @@ async def make_client(url: str, http: httpx.AsyncClient, pin_url: bool, auth: st
     """Client A2A. Sur AgentCore, l'Agent Card annonce l'adresse interne du conteneur (http://127.0.0.1:9000/) :
     on la remplace par l'URL du runtime, seule joignable (et signée). Sur Foundry, la carte est servie par la
     passerelle à …/protocols/a2a/agentCard/v1.0 (exige les protocoles a2a et responses sur le point d'accès)."""
-    resolver = A2ACardResolver(http, url, FOUNDRY_CARD_PATH) if auth == "entra" else A2ACardResolver(http, url)
+    resolver = A2ACardResolver(http, url, FOUNDRY_CARD_PATH) if auth in ENTRA_AUTHS else A2ACardResolver(http, url)
     card = await resolver.get_agent_card()
     if pin_url:
         for interface in card.supported_interfaces:
@@ -162,17 +171,17 @@ async def call_agent(url: str, text: str, customer_id: str, timeout_s: float | N
     En local, l'identité du client voyage dans l'en-tête x-customer-id. Sur AgentCore, l'appel est signé (SigV4) et
     l'identité passe aussi dans l'en-tête X-Amzn-Bedrock-AgentCore-Runtime-Custom-Customer-Id (liste blanche).
     """
-    if auth == "gcp-adk":
-        return await call_adk_rest(url, text, customer_id, timeout_s or 120.0)
+    if auth in ("gcp-adk", "gcp-adk-wif"):
+        return await call_adk_rest(url, text, customer_id, timeout_s or 120.0, federated=auth == "gcp-adk-wif")
     started = time.perf_counter()
     if timeout_s is None:     # AgentCore, Foundry : le premier appel démarre l'agent appelé (démarrage à froid)
-        timeout_s = 120.0 if (auth in ("aws-sigv4", "entra", "gcp-oauth") or agentcore.is_agentcore_url(url)) else 30.0
+        timeout_s = 120.0 if (auth in CLOUD_AUTHS or agentcore.is_agentcore_url(url)) else 30.0
     target, http = url, None
     try:
         target, http = agent_http_client(url, customer_id, timeout_s, auth)
-        client = await make_client(target, http, pin_url=target != url or auth in ("aws-sigv4", "entra", "gcp-oauth"), auth=auth)
+        client = await make_client(target, http, pin_url=target != url or auth in CLOUD_AUTHS, auth=auth)
         message = new_text_message(text, role=Role.ROLE_USER)
-        if auth in ("entra", "gcp-oauth"):   # Foundry, Agent Runtime : en-têtes x-* non relayés -> client dans les métadonnées
+        if auth in (*ENTRA_AUTHS, *GOOGLE_AUTHS):   # Foundry, Agent Runtime : en-têtes x-* non relayés -> client dans les métadonnées
             message.metadata.update({"customer_id": customer_id})
         request = SendMessageRequest(message=message)
         parts: list[str] = []
@@ -202,12 +211,17 @@ async def call_agent(url: str, text: str, customer_id: str, timeout_s: float | N
             await http.aclose()
 
 
-async def call_adk_rest(url: str, text: str, customer_id: str, timeout_s: float) -> dict:
+async def call_adk_rest(url: str, text: str, customer_id: str, timeout_s: float, federated: bool = False) -> dict:
     """Agent ADK déployé par `adk deploy agent_engine` (module 8.5) : serveur REST de l'ADK (sans route A2A),
     joint par l'API de base du runtime. Une session par appel."""
     started = time.perf_counter()
     try:
-        async with httpx.AsyncClient(timeout=timeout_s, auth=GoogleAuth()) as http:
+        if federated:     # multi-cloud : orchestrateur sur AWS, jeton obtenu par Workload Identity Federation
+            from .federation import GcpFederatedAuth
+            auth = GcpFederatedAuth()
+        else:
+            auth = GoogleAuth()
+        async with httpx.AsyncClient(timeout=timeout_s, auth=auth) as http:
             app = (await http.get(f"{url}list-apps")).raise_for_status().json()[0]
             r = await http.post(f"{url}apps/{app}/users/{customer_id}/sessions", json={"customer_id": customer_id})
             session = r.raise_for_status().json()["id"]

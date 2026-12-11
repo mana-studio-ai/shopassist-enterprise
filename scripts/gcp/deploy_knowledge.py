@@ -32,7 +32,12 @@ agent_env = {"LLM_PROVIDER": "gemini", "CLOUD": "gcp", "KNOWLEDGE_BACKEND": "rag
              "RAG_CORPUS": env("RAG_CORPUS"), "GEMINI_MODEL_MAIN": env("GEMINI_MODEL_MAIN"),
              "GEMINI_LOCATION": env("GEMINI_LOCATION", "eu"), "GOOGLE_CLOUD_PROJECT": project}
 (AGENT / "knowledge_agent" / ".env").write_text("".join(f"{k}={v}\n" for k, v in agent_env.items()))
-(AGENT / "knowledge_agent" / ".agent_engine_config.json").unlink(missing_ok=True)
+cfg = AGENT / "knowledge_agent" / ".agent_engine_config.json"
+# AGENT_IDENTITY=1 : une identité d'agent propre (vidéo 9.1), à la place du compte de service par défaut
+if os.getenv("AGENT_IDENTITY"):
+    cfg.write_text('{"identity_type": "AGENT_IDENTITY"}\n')
+else:
+    cfg.unlink(missing_ok=True)
 
 cmd = ["uv", "run", "--with", "google-cloud-agentplatform", "adk", "deploy", "agent_engine", f"--project={project}", f"--region={region}",
        "--display_name=knowledge", "--description=Agent Connaissance de ShopAssist", "--otel_to_cloud",

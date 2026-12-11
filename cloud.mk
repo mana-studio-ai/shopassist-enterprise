@@ -415,7 +415,7 @@ gcp-deploy-knowledge: ## 8.5 Agent Connaissance sur Agent Runtime avec adk deplo
 	python3 scripts/gcp/deploy_knowledge.py
 
 gcp-deploy-agents:    ## Déploie orchestrateur, Commandes, Remboursement, Analyste sur Agent Runtime (SDK agentplatform)
-	cd agents/knowledge-adk && uv run -q --with google-cloud-agentplatform python ../../scripts/gcp/deploy_agents.py $(if $(ONLY),--only $(ONLY))
+	cd agents/knowledge-adk && uv run -q --with google-cloud-agentplatform python ../../scripts/gcp/deploy_agents.py $(if $(ONLY),--only $(ONLY)) $(GCP_DEPLOY_ARGS)
 
 gcp-memory:           ## 8.6 Branche la Memory Bank du runtime de l'orchestrateur (MEMORY_BANK_ENGINE, mise à jour)
 	cd agents/knowledge-adk && uv run -q --with google-cloud-agentplatform python ../../scripts/gcp/memory.py
@@ -444,25 +444,40 @@ gcp-tunnel:           ## API locale branchée sur l'orchestrateur Agent Runtime
 	  .venv/bin/uvicorn shopassist_api.main:app --port 8080
 
 gcp-pause:            ## Pause : agents d'Agent Runtime à zéro instance minimale
-	cd agents/knowledge-adk && uv run -q --with google-cloud-agentplatform python ../../scripts/gcp/deploy_agents.py $(if $(ONLY),--only $(ONLY)) --min-instances 0
+	cd agents/knowledge-adk && uv run -q --with google-cloud-agentplatform python ../../scripts/gcp/deploy_agents.py $(if $(ONLY),--only $(ONLY)) $(GCP_DEPLOY_ARGS) --min-instances 0
 
 gcp-destroy-manual:   ## Détruit la version manuelle Google Cloud (le projet et le bucket de state sont conservés)
 	scripts/cloud/gcp-destroy-manual.sh
 
 # --- Multi-cloud (module 10) ---------------------------------------------------------------------------
-mc-whoami:            ## Identités obtenues par l'orchestrateur chez AWS, Azure et Google (sans clé)
-	$(OPS) mc-whoami
+mc-apply:             ## 10.4 Plan et apply de l'environnement multicloud (pool WIF restauré s'il a été supprimé)
+	@P=$$(grep -oE '^gcp_project *= *"[^"]+"' infra/envs/multicloud/terraform.tfvars | cut -d'"' -f2); \
+	st=$$(gcloud iam workload-identity-pools describe aws-shopassist --location=global --project=$$P --format='value(state)' 2>/dev/null); \
+	if [ "$$st" = "DELETED" ]; then gcloud iam workload-identity-pools undelete aws-shopassist --location=global --project=$$P -q >/dev/null && \
+	  $(TF)/multicloud import -var azure_foundry_project_id=$$($(TF)/azure output -raw foundry_project_id) google_iam_workload_identity_pool.aws projects/$$P/locations/global/workloadIdentityPools/aws-shopassist >/dev/null && echo "pool aws-shopassist restauré"; fi
+	$(TF)/multicloud plan -input=false -out plan.tfplan -var azure_foundry_project_id=$$($(TF)/azure output -raw foundry_project_id)
+	$(OPS) mc-plan-summary
+	$(TF)/multicloud apply -input=false plan.tfplan
 
-mc-cards:             ## Récupère et vérifie les Agent Cards du catalogue multi-cloud
-	$(PY) scripts/a2a_tools.py cards --catalog multicloud
+mc-wire:              ## 10.4 Branche l'orchestrateur AWS sur les agents Azure et Google (variables du runtime, agentcore deploy)
+	$(OPS) mc-wire
+
+mc-unwire:            ## Remet l'orchestrateur AWS sur ses propres agents
+	$(OPS) mc-wire --off
+
+mc-whoami:            ## 10.2 Identités obtenues par l'orchestrateur chez AWS, Azure et Google (sans clé)
+	@$(OPS) mc-whoami
+
+mc-cards:             ## 10.3 Récupère et vérifie les Agent Cards du catalogue multi-cloud : make mc-cards [REQUIRE=refund=2.x]
+	@$(PY) scripts/a2a_tools.py cards --catalog multicloud $(if $(REQUIRE),--require $(REQUIRE))
 
 mc-plan-summary:      ## Compte les ressources du plan par provider
-	$(OPS) mc-plan-summary --env $${ENV:-multicloud}
+	@$(OPS) mc-plan-summary --env $${ENV:-multicloud}
 
-mc-deploy-apps:       ## Déploie les applications sur les trois clouds (agentcore, azd, adk + SDK)
-	cd infra/aws-agents && agentcore deploy
-	azd deploy
-	$(MAKE) gcp-deploy-agents
+mc-deploy-apps:       ## 10.4 Code des agents avec l'outil de chaque cloud (agents déjà en place : seul l'orchestrateur change)
+	$(MAKE) azure-agents-deploy
+	$(MAKE) gcp-deploy-agents ONLY=analyst GCP_DEPLOY_ARGS=--update
+	$(MAKE) mc-wire
 
 mc-chaos:             ## Panne simulée côté Azure : make mc-chaos TARGET=refund
 	$(OPS) mc-chaos --target $(TARGET)

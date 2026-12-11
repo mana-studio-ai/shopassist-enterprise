@@ -11,6 +11,7 @@ import logging
 import os
 import random
 import re
+import time
 from pathlib import Path
 from typing import Annotated, Literal, TypedDict
 
@@ -174,7 +175,8 @@ def tool_result_text(res: dict) -> str:
     return "\n".join(lines)
 
 
-async def _agent_tool(agent: str, url: str, customer_id: str, auth: str | None, message: str) -> dict:
+async def _agent_tool(agent: str, url: str, customer_id: str, auth: str | None, message: str,
+                      timeout_s: float | None = None) -> dict:
     """Module 5.5 : l'appel A2A passe par un outil LangChain. ADOT en fait un span execute_tool (arguments et
     résultat), dans la session de l'orchestrateur : le juge voit les données de l'agent (Correctness) et l'appel
     d'outil à noter (ToolSelectionAccuracy, évaluateur de niveau TOOL_CALL)."""
@@ -182,7 +184,8 @@ async def _agent_tool(agent: str, url: str, customer_id: str, auth: str | None, 
     full: dict = {}
 
     async def run(message: str) -> str:       # le span ne garde que le texte (jamais le graphique de l'Analyste)
-        full.update(await call_agent(url, message, customer_id, auth=auth))
+        extra = {"timeout_s": timeout_s} if timeout_s else {}     # timeout du catalogue (multi-cloud, module 10.6)
+        full.update(await call_agent(url, message, customer_id, auth=auth, **extra))
         return tool_result_text(full)
 
     tool = StructuredTool.from_function(coroutine=run, name=f"ask_{agent}_agent", description=AGENT_TOOLS.get(agent, agent))
@@ -193,9 +196,50 @@ async def _agent_tool(agent: str, url: str, customer_id: str, auth: str | None, 
 RETRY_ONCE = {"orders", "knowledge", "analyst"}   # jamais refund : une décision ne se rejoue pas
 
 
+class CircuitBreaker:
+    """Disjoncteur par agent (module 10.6) : après N échecs consécutifs, plus aucun appel pendant la période d'essai,
+    puis un seul appel de test (semi-ouvert) : s'il réussit, le disjoncteur se referme."""
+
+    def __init__(self, failures: int | None = None, cooldown_s: float | None = None):
+        self.failures = failures or int(os.getenv("CIRCUIT_FAILURES", "2"))
+        self.cooldown_s = cooldown_s if cooldown_s is not None else float(os.getenv("CIRCUIT_COOLDOWN_S", "30"))
+        self.state: dict[str, dict] = {}
+
+    def status(self, agent: str, now: float | None = None) -> str:
+        s = self.state.get(agent)
+        if not s or s["count"] < self.failures:
+            return "closed"
+        now = time.monotonic() if now is None else now
+        return "half_open" if now - s["opened_at"] >= self.cooldown_s else "open"
+
+    def record(self, agent: str, ok: bool, now: float | None = None) -> str:
+        now = time.monotonic() if now is None else now
+        if ok:
+            self.state.pop(agent, None)
+            return "closed"
+        s = self.state.setdefault(agent, {"count": 0, "opened_at": now})
+        s["count"] += 1
+        if s["count"] >= self.failures:
+            s["opened_at"] = now            # ouverture, ou réouverture après un appel de test en échec
+            return "open"
+        return "closed"
+
+
+BREAKER = CircuitBreaker()
+
+
 async def _ask(agent: str, text: str, state: State) -> dict:
     entry = load_catalog()[agent]
     url, version = pick_endpoint(entry)
+    if BREAKER.status(agent) == "open":       # aucun appel réseau : réponse dégradée immédiate
+        return {"agent": agent, "ok": False, "version": version, "text": "", "circuit": "open",
+                "error": "disjoncteur ouvert : agent non appelé"}
+    result = await _ask_agent(agent, entry, url, version, text, state)
+    result["circuit"] = BREAKER.record(agent, result["ok"])
+    return result
+
+
+async def _ask_agent(agent: str, entry: dict, url: str, version: str, text: str, state: State) -> dict:
     try:
         known = state.get("memory") or []
         # Souvenirs : contexte non vérifié, jamais une source de vérité pour un statut, un montant ou une décision
@@ -203,14 +247,14 @@ async def _ask(agent: str, text: str, state: State) -> dict:
                    f"{' ; '.join(known)}.") if known else ""
         message = f"{text} (client {state['customer_id']}){context}"
         try:
-            res = await _agent_tool(agent, url, state["customer_id"], entry.get("auth"), message)
+            res = await _agent_tool(agent, url, state["customer_id"], entry.get("auth"), message, entry.get("timeout_s"))
         except AgentUnavailable as exc:
             # Réveil d'un hosted agent (Foundry) : la première tâche peut échouer pendant que ses dépendances
             # démarrent (serveur MCP à 0 réplique). Une seule nouvelle tentative, pour les agents en lecture seule.
             if agent not in RETRY_ONCE or "a échoué" not in str(exc):
                 raise
             log.warning("Agent %s en échec au premier appel, nouvelle tentative", agent)
-            res = await _agent_tool(agent, url, state["customer_id"], entry.get("auth"), message)
+            res = await _agent_tool(agent, url, state["customer_id"], entry.get("auth"), message, entry.get("timeout_s"))
         return {"agent": agent, "ok": True, "version": version, **res}
     except AgentUnavailable as exc:
         log.warning("Appel A2A vers %s en échec : %s", agent, safe_error(str(exc), 1000))
@@ -220,6 +264,8 @@ async def _ask(agent: str, text: str, state: State) -> dict:
 def agent_step(agent: str, r: dict) -> dict:
     """Appel A2A d'un agent : succès, latence, modèle, tokens et coût de son tour."""
     step = {"step": "a2a", "agent": agent, "ok": r["ok"]}
+    if r.get("circuit") and (r["circuit"] != "closed" or not r["ok"]):
+        step["circuit"] = r["circuit"]      # disjoncteur : fermé, ouvert (agent non appelé), semi-ouvert
     if not r["ok"] and r.get("error"):
         step["error"] = r["error"]          # déjà nettoyé (safe_error) : diagnostic depuis la trace
     if r.get("latency_ms") is not None:
