@@ -16,6 +16,11 @@ variable "images" {
 }
 variable "repository_arns" { type = map(string) }
 variable "kms_key_arn" { type = string }
+variable "orchestrator_extra_env" {
+  description = "Variables ajoutées à l'orchestrateur (module 10 : catalogue multi-cloud, écrites par make mc-wire)"
+  type        = map(string)
+  default     = {}
+}
 variable "model_main" { type = string }
 variable "model_small" { type = string }
 variable "guardrail_id" { type = string }
@@ -98,7 +103,7 @@ locals {
   environment = {
     orchestrator = merge(local.common, local.models, local.guard, {
       AGENTS_CATALOG = "/src/config/agents.aws.yaml", PRICES_FILE = "/src/config/prices.yaml",
-    AGENTCORE_MEMORY_ID = aws_bedrockagentcore_memory.this.id }, local.otel)
+    AGENTCORE_MEMORY_ID = aws_bedrockagentcore_memory.this.id }, local.otel, var.orchestrator_extra_env)
     orders = merge(local.common, local.models, local.guard, {
       STRICT_IDENTITY = "true", TOOLS_GATEWAY_URL = "agentcore-gateway://${aws_bedrockagentcore_gateway.tools.name}",
     GATEWAY_CLIENT_SECRET_NAME = var.agents_secret_name }, local.otel)

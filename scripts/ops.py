@@ -19,9 +19,12 @@ import yaml
 ROOT = Path(__file__).parents[1]
 
 
-def sh(cmd: str, capture: bool = True) -> str:
-    print(f"$ {cmd}", file=sys.stderr)
+def sh(cmd: str, capture: bool = True, check: bool = True, quiet: bool = False) -> str:
+    if not quiet:
+        print(f"$ {cmd}", file=sys.stderr)
     r = subprocess.run(cmd, shell=True, text=True, capture_output=capture)
+    if r.returncode and not check:
+        return ""
     if r.returncode:
         sys.exit(r.stderr or f"échec : {cmd}")
     return (r.stdout or "").strip()
@@ -114,13 +117,13 @@ def chaos_model(a):
 
 def mc_chaos(a):
     """Retire (ou rétablit) le rôle d'invocation de l'orchestrateur sur un agent Azure : panne réversible."""
-    app_id = tf_output("multicloud", "azure_orchestrator_client_id")
-    scope = tf_output("azure", "foundry_project_id")   # seul l'agent refund est hébergé dans ce projet
+    app_id = sh(f"terraform -chdir={ROOT}/infra/envs/multicloud output -raw azure_orchestrator_client_id", quiet=True)
+    scope = sh(f"terraform -chdir={ROOT}/infra/envs/azure output -raw foundry_project_id", quiet=True)   # seul l'agent refund est hébergé dans ce projet
     if a.restore:
-        sh(f"az role assignment create --assignee {app_id} --role 'Azure AI User' --scope {scope} -o none")
+        sh(f"az role assignment create --assignee {app_id} --role 'Foundry User' --scope {scope} -o none", quiet=True)
         print(f"Rôle rétabli sur {a.target} (le disjoncteur se refermera après la période d'essai)")
     else:
-        sh(f"az role assignment delete --assignee {app_id} --role 'Azure AI User' --scope {scope}")
+        sh(f"az role assignment delete --assignee {app_id} --role 'Foundry User' --scope {scope}", quiet=True)
         print(f"Rôle retiré sur {a.target} : les appels échoueront en 403")
 
 
@@ -176,17 +179,84 @@ def mc_whoami(_a):
     print(f"Clés lues : {who.get('cles_lues', 0)}")
 
 
-def mc_wire(a):
-    """Branche l'orchestrateur AWS sur le catalogue multi-cloud (ou le remet sur AWS avec --off), puis redéploie.
+CLOUD_OF = {}
 
-    Les URL et identifiants restent dans les variables du runtime (agentcore/agentcore.json, non commité) :
-    le catalogue config/agents.multicloud.yaml n'en contient aucun.
+
+def _cloud(agent: str) -> str:
+    if not CLOUD_OF:
+        for name, e in yaml.safe_load((ROOT / "config" / "agents.multicloud.yaml").read_text())["agents"].items():
+            CLOUD_OF[name] = {"aws": "AWS", "azure": "Azure", "gcp": "Google Cloud"}[e["cloud"]]
+    return CLOUD_OF.get(agent, "AWS")
+
+
+def mc_ask(a):
+    """Une demande de client à travers les trois clouds (modules 10.5 et 10.6) : réponse, puis trace avec le cloud
+    de chaque agent appelé et l'état du disjoncteur. --approve valide une demande mise en attente (opérateur)."""
+    users = {"sarah": "C001", "karim": "C002"}
+    token = sh(f"make -s aws-token USER={a.user}", quiet=True)
+    headers = {"Authorization": f"Bearer {token}"}
+    base = api_url("aws")
+    thread = a.thread or f"mc-{int(time.time())}"
+    started = time.perf_counter()
+    resp = httpx.post(f"{base}/chat/sync", headers=headers, timeout=300,
+                      json={"customer_id": users[a.user], "message": a.message, "thread_id": thread})
+    if not resp.is_success:
+        sys.exit(f"API : HTTP {resp.status_code} ({(time.perf_counter() - started):.0f} s)")
+    r = resp.json()
+
+    def show(res):
+        print(f"Orchestrateur (AWS) · intention {res.get('intent')}")
+        for st in res.get("trace", []):
+            if st.get("step") == "a2a":
+                state = "ok" if st.get("ok") else f"échec ({st.get('error', '')[:60]})"
+                circuit = f" · disjoncteur {dict(open='OUVERT', half_open='semi-ouvert', closed='fermé')[st['circuit']]}" if st.get("circuit") else ""
+                print(f"  → {st['agent']:<10} {_cloud(st['agent']):<13} {state}{circuit}")
+            elif st.get("step") in ("degraded", "fallback", "approval"):
+                print(f"  ↳ {st['step']} {st.get('detail', '')}".rstrip())
+        print(f"Réponse : {res.get('answer')}")
+
+    show(r)
+    print(f"({(time.perf_counter() - started):.0f} s)")
+    if a.approve and r["thread_id"] in {p["thread_id"] for p in httpx.get(f"{base}/approvals", headers=headers).json()}:
+        print("\nOpérateur : demande approuvée")
+        resp = httpx.post(f"{base}/approvals/{r['thread_id']}", headers=headers, json={"approved": True}, timeout=300)
+        if resp.is_success:
+            show(resp.json())
+        else:
+            print(f"Reprise refusée : HTTP {resp.status_code} {resp.text[:200]}")
+
+
+def mc_adopt(_a):
+    """Un pool ou un fournisseur Workload Identity Federation supprimé reste réservé 30 jours, et un pool conservé
+    bloque la recréation : on restaure ce qui est supprimé, puis on l'importe dans le state (silencieux sinon)."""
+    tfvars = (ROOT / "infra" / "envs" / "multicloud" / "terraform.tfvars").read_text()
+    project = tfvars.split('gcp_project')[1].split('"')[1]
+    pool = f"projects/{project}/locations/global/workloadIdentityPools/aws-shopassist"
+    state = sh(f"terraform -chdir={ROOT}/infra/envs/multicloud state list", check=False, quiet=True)
+    var = "-var azure_foundry_project_id=" + sh(f"terraform -chdir={ROOT}/infra/envs/azure output -raw foundry_project_id", quiet=True)
+    for kind, addr, name, describe in [
+        ("pool", "google_iam_workload_identity_pool.aws", pool,
+         f"gcloud iam workload-identity-pools describe aws-shopassist --location=global --project={project}"),
+        ("fournisseur", "google_iam_workload_identity_pool_provider.aws", f"{pool}/providers/aws-oidc",
+         f"gcloud iam workload-identity-pools providers describe aws-oidc --workload-identity-pool=aws-shopassist --location=global --project={project}")]:
+        st = sh(f"{describe} --format='value(state)'", check=False, quiet=True)
+        if not st or addr in state:
+            continue
+        if st == "DELETED":
+            sh(describe.replace(" describe ", " undelete ") + " -q", check=False, quiet=True)
+        sh(f"terraform -chdir={ROOT}/infra/envs/multicloud import -input=false {var} {addr} {name}", check=False, quiet=True)
+        print(f"{kind} Workload Identity Federation repris dans le state")
+
+
+def mc_wire(a):
+    """Branche l'orchestrateur AWS sur le catalogue multi-cloud (ou le remet sur AWS avec --off).
+
+    Les valeurs vont dans infra/envs/aws/multicloud.auto.tfvars (ignoré par Git), puis un apply ciblé met à jour
+    les variables du runtime orchestrator. Le catalogue config/agents.multicloud.yaml ne contient aucune URL.
     """
-    def env(name, value):
-        sh(f"python3 {ROOT}/scripts/cloud/agentcore_env.py set {name} '{value}' --runtime orchestrator")
+    tfvars = ROOT / "infra" / "envs" / "aws" / "multicloud.auto.tfvars"
     if a.off:
-        env("AGENTS_CATALOG", "/src/config/agents.aws.yaml")
-        env("ALLOW_WHOAMI", "false")
+        tfvars.unlink(missing_ok=True)
     else:
         dotenv = dict(l.split("=", 1) for l in (ROOT / ".env").read_text().splitlines() if "=" in l and not l.startswith("#"))
         values = {"AGENTS_CATALOG": "/src/config/agents.multicloud.yaml", "ALLOW_WHOAMI": "true",
@@ -199,10 +269,9 @@ def mc_wire(a):
         missing = [k for k, v in values.items() if not v]
         if missing:
             sys.exit(f"Valeurs manquantes : {', '.join(missing)} (environnements azure, gcp et multicloud déployés ?)")
-        for k, v in values.items():
-            env(k, v)
+        tfvars.write_text("orchestrator_extra_env = " + json.dumps(values, indent=2) + "\n")
     if not a.no_deploy:
-        sh(f"cd {ROOT} && agentcore deploy --region {os.getenv('AWS_REGION', 'eu-central-1')}", capture=False)
+        sh(f"terraform -chdir={ROOT}/infra/envs/aws apply -input=false -auto-approve -target=module.agentcore", capture=False)
     print("Orchestrateur branché sur " + ("AWS seul" if a.off else "le catalogue multi-cloud (Azure, Google Cloud)"))
 
 
@@ -406,6 +475,9 @@ if __name__ == "__main__":
         ("--percent", {"type": int, "default": 10}), ("--url", {}))
     cmd("rollback", rollback, ("--agent", {"required": True}), ("--cloud", {"required": True}))
     cmd("mc-whoami", mc_whoami)
+    cmd("mc-adopt", mc_adopt)
+    cmd("mc-ask", mc_ask, ("message", {}), ("--user", {"default": "sarah"}), ("--thread", {"default": ""}),
+        ("--approve", {"action": "store_true"}))
     cmd("mc-wire", mc_wire, ("--off", {"action": "store_true"}), ("--no-deploy", {"action": "store_true"}))
     cmd("mc-plan-summary", mc_plan_summary, ("--env", {"default": "multicloud"}), ("--plan", {"default": "plan.tfplan"}))
     cmd("gateway-tools", gateway_tools, ("--url", {"required": True}))
