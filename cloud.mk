@@ -450,11 +450,8 @@ gcp-destroy-manual:   ## Détruit la version manuelle Google Cloud (le projet et
 	scripts/cloud/gcp-destroy-manual.sh
 
 # --- Multi-cloud (module 10) ---------------------------------------------------------------------------
-mc-apply:             ## 10.4 Plan et apply de l'environnement multicloud (pool WIF restauré s'il a été supprimé)
-	@P=$$(grep -oE '^gcp_project *= *"[^"]+"' infra/envs/multicloud/terraform.tfvars | cut -d'"' -f2); \
-	st=$$(gcloud iam workload-identity-pools describe aws-shopassist --location=global --project=$$P --format='value(state)' 2>/dev/null); \
-	if [ "$$st" = "DELETED" ]; then gcloud iam workload-identity-pools undelete aws-shopassist --location=global --project=$$P -q >/dev/null && \
-	  $(TF)/multicloud import -var azure_foundry_project_id=$$($(TF)/azure output -raw foundry_project_id) google_iam_workload_identity_pool.aws projects/$$P/locations/global/workloadIdentityPools/aws-shopassist >/dev/null && echo "pool aws-shopassist restauré"; fi
+mc-apply:             ## 10.4 Plan et apply de l'environnement multicloud (pool et fournisseur WIF repris s'ils existent déjà)
+	@$(OPS) mc-adopt
 	$(TF)/multicloud plan -input=false -out plan.tfplan -var azure_foundry_project_id=$$($(TF)/azure output -raw foundry_project_id)
 	$(OPS) mc-plan-summary
 	$(TF)/multicloud apply -input=false plan.tfplan
@@ -471,6 +468,9 @@ mc-whoami:            ## 10.2 Identités obtenues par l'orchestrateur chez AWS, 
 mc-cards:             ## 10.3 Récupère et vérifie les Agent Cards du catalogue multi-cloud : make mc-cards [REQUIRE=refund=2.x]
 	@$(PY) scripts/a2a_tools.py cards --catalog multicloud $(if $(REQUIRE),--require $(REQUIRE))
 
+mc-ask:               ## 10.5 Une demande à travers les trois clouds : make mc-ask Q="…" [APPROVE=1] [THREAD=…]
+	@$(OPS) mc-ask "$(Q)" $(if $(APPROVE),--approve) $(if $(THREAD),--thread $(THREAD))
+
 mc-plan-summary:      ## Compte les ressources du plan par provider
 	@$(OPS) mc-plan-summary --env $${ENV:-multicloud}
 
@@ -480,10 +480,10 @@ mc-deploy-apps:       ## 10.4 Code des agents avec l'outil de chaque cloud (agen
 	$(MAKE) mc-wire
 
 mc-chaos:             ## Panne simulée côté Azure : make mc-chaos TARGET=refund
-	$(OPS) mc-chaos --target $(TARGET)
+	@$(OPS) mc-chaos --target $(TARGET)
 
 mc-chaos-restore:     ## Rétablit le rôle retiré par mc-chaos
-	$(OPS) mc-chaos --target $${TARGET:-refund} --restore
+	@$(OPS) mc-chaos --target $${TARGET:-refund} --restore
 
 all-up:               ## Déploie les trois backends complets (Terraform + applications)
 	@for e in aws azure gcp multicloud; do $(TF)/$$e init -backend-config=../../backend-$$( [ $$e = multicloud ] && echo aws || echo $$e ).hcl -input=false >/dev/null && $(TF)/$$e apply -auto-approve; done

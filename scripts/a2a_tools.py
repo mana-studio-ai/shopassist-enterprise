@@ -42,7 +42,7 @@ async def fetch_card(entry: dict) -> dict:
     if auth == "gcp-adk":
         async with httpx.AsyncClient(timeout=30, auth=ac.GoogleAuth()) as http:
             apps = (await http.get(f"{url}list-apps")).raise_for_status().json()
-        return {"version": entry.get("card_version", "1.1.0"), "protocolVersion": "adk-rest", "skills": apps}
+        return {"adk": True, "skills": apps}      # pas d'Agent Card : agent joignable, version non publiée
     target, http = ac.agent_http_client(url, "OPS", 30, auth)
     try:
         path = ac.FOUNDRY_CARD_PATH if auth in ac.ENTRA_AUTHS else None
@@ -66,6 +66,13 @@ def check_card(entry: dict, card: dict) -> list[str]:
 
 def cmd_cards(a) -> int:
     import asyncio
+    import subprocess
+    import warnings
+    warnings.filterwarnings("ignore")        # avertissement google-auth sur les identifiants utilisateur du poste
+    if a.catalog == "multicloud":     # projet Foundry de l'environnement Terraform (pas celui de .env, module 6)
+        os.environ["FOUNDRY_PROJECT_ENDPOINT"] = subprocess.run(
+            ["terraform", f"-chdir={ROOT}/infra/envs/azure", "output", "-raw", "foundry_project_endpoint"],
+            capture_output=True, text=True).stdout.strip()
     fail = 0
     required = dict(r.split("=", 1) for r in a.require or [])
     for name, entry in catalog(a.catalog).items():
@@ -74,6 +81,10 @@ def cmd_cards(a) -> int:
             card = asyncio.run(fetch_card(entry))
         except Exception as e:
             print(f"FAIL {name:<10} injoignable ({e.__class__.__name__})"); fail = 1; continue
+        if card.get("adk"):
+            print(f"OK   {name:<10} {entry.get('cloud', ''):<6} adk-rest, sans Agent Card : agent joignable"
+                  f"  apps={len(card['skills'])}  auth={entry.get('auth')}")
+            continue
         errs = check_card(entry, card)
         status = "OK  " if not errs else "FAIL"
         fail |= bool(errs)

@@ -91,7 +91,7 @@ resource "google_iam_workload_identity_pool" "aws" {
 # par l'émetteur du compte. Le sujet du jeton est l'ARN du rôle (arn:aws:iam::<compte>:role/<nom>).
 resource "google_iam_workload_identity_pool_provider" "aws" {
   workload_identity_pool_id          = google_iam_workload_identity_pool.aws.workload_identity_pool_id
-  workload_identity_pool_provider_id = "aws-orchestrator"
+  workload_identity_pool_provider_id = "aws-oidc" # type OIDC (un fournisseur ne change pas de type)
   oidc { issuer_uri = data.external.aws_issuer.result.issuer }
   attribute_mapping = {
     "google.subject"     = "assertion.sub"
@@ -109,7 +109,7 @@ resource "google_project_iam_member" "orchestrator_invokes_agents" {
 resource "azurerm_role_assignment" "orchestrator_calls_refund" {
   count                = var.azure_foundry_project_id == "" ? 0 : 1
   scope                = var.azure_foundry_project_id
-  role_definition_name = "Azure AI User"
+  role_definition_name = "Foundry User" # ex-« Azure AI User »
   principal_id         = azuread_service_principal.orchestrator.object_id
 }
 

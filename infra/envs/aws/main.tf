@@ -97,6 +97,7 @@ module "agentcore" {
   private_network      = var.private_network
   subnet_ids           = var.private_network ? module.network[0].private_subnet_ids : []
   security_group_ids   = var.private_network ? [module.network[0].security_group_id] : []
+  orchestrator_extra_env = var.orchestrator_extra_env
 }
 
 module "console" {

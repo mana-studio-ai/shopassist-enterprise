@@ -49,3 +49,9 @@ variable "test_password" {
   type        = string
   sensitive   = true
 }
+
+variable "orchestrator_extra_env" {
+  description = "Module 10 : variables multi-cloud de l'orchestrateur (fichier multicloud.auto.tfvars écrit par make mc-wire)"
+  type        = map(string)
+  default     = {}
+}
