@@ -155,12 +155,55 @@ def rollback(a):
 
 # --- Multi-cloud (module 10) -----------------------------------------------------------------------
 def mc_whoami(_a):
-    """Exécute scripts/whoami_inside.py dans le runtime de l'orchestrateur AWS (via son point /invocations)."""
-    arn = runtime_arn("orchestrator")
-    payload = json.dumps({"customer_id": "OPS", "question": "__whoami__"})
-    out = sh(f"aws bedrock-agentcore invoke-agent-runtime --agent-runtime-arn {arn} --qualifier DEFAULT "
-             f"--payload '{payload}' --cli-binary-format raw-in-base64-out /dev/stdout")
-    print(out)
+    """Demande à l'orchestrateur AWS ses identités chez AWS, Azure et Google (requête __whoami__, ALLOW_WHOAMI=true).
+
+    Appel HTTPS direct du runtime, avec le jeton Cognito d'un client de test (entrée JWT du module 5.1).
+    """
+    sys.path.insert(0, str(ROOT / "core" / "domain"))
+    from shopassist_domain import agentcore
+    token = os.getenv("TOKEN") or sh("make -s aws-token USER=sarah")
+    url = agentcore.resolve("agentcore://orchestrator", mcp=True)
+    headers = {agentcore.SESSION_HEADER: agentcore.session_id(), "Authorization": f"Bearer {token}"}
+    r = httpx.post(url, headers=headers, json={"customer_id": "OPS", "question": "__whoami__"}, timeout=120)
+    who = r.json().get("whoami") if r.is_success else None
+    if not who:
+        sys.exit(f"HTTP {r.status_code} : relancer make mc-wire (ALLOW_WHOAMI=true) puis réessayer")
+    print(f"AWS    {who['aws']}")
+    az = who["azure"]
+    print("Azure  " + (f"application {az['application']} (appid {az['appid']})" if isinstance(az, dict) else az))
+    gc = who["gcp"]
+    print("Google " + (gc["principal"] if isinstance(gc, dict) else gc))
+    print(f"Clés lues : {who.get('cles_lues', 0)}")
+
+
+def mc_wire(a):
+    """Branche l'orchestrateur AWS sur le catalogue multi-cloud (ou le remet sur AWS avec --off), puis redéploie.
+
+    Les URL et identifiants restent dans les variables du runtime (agentcore/agentcore.json, non commité) :
+    le catalogue config/agents.multicloud.yaml n'en contient aucun.
+    """
+    def env(name, value):
+        sh(f"python3 {ROOT}/scripts/cloud/agentcore_env.py set {name} '{value}' --runtime orchestrator")
+    if a.off:
+        env("AGENTS_CATALOG", "/src/config/agents.aws.yaml")
+        env("ALLOW_WHOAMI", "false")
+    else:
+        dotenv = dict(l.split("=", 1) for l in (ROOT / ".env").read_text().splitlines() if "=" in l and not l.startswith("#"))
+        values = {"AGENTS_CATALOG": "/src/config/agents.multicloud.yaml", "ALLOW_WHOAMI": "true",
+                  "FOUNDRY_PROJECT_ENDPOINT": tf_output("azure", "foundry_project_endpoint"),
+                  "AZURE_TENANT_ID": tf_output("multicloud", "azure_tenant_id"),
+                  "AZURE_CLIENT_ID": tf_output("multicloud", "azure_orchestrator_client_id"),
+                  "GCP_WIF_PROVIDER": tf_output("multicloud", "gcp_wif_provider"),
+                  "GCP_AGENT_KNOWLEDGE_URL": dotenv.get("GCP_AGENT_KNOWLEDGE_URL", "").strip('"'),
+                  "GCP_AGENT_ANALYST_URL": dotenv.get("GCP_AGENT_ANALYST_URL", "").strip('"')}
+        missing = [k for k, v in values.items() if not v]
+        if missing:
+            sys.exit(f"Valeurs manquantes : {', '.join(missing)} (environnements azure, gcp et multicloud déployés ?)")
+        for k, v in values.items():
+            env(k, v)
+    if not a.no_deploy:
+        sh(f"cd {ROOT} && agentcore deploy --region {os.getenv('AWS_REGION', 'eu-central-1')}", capture=False)
+    print("Orchestrateur branché sur " + ("AWS seul" if a.off else "le catalogue multi-cloud (Azure, Google Cloud)"))
 
 
 def mc_plan_summary(a):
@@ -303,6 +346,7 @@ if __name__ == "__main__":
         ("--percent", {"type": int, "default": 10}), ("--url", {}))
     cmd("rollback", rollback, ("--agent", {"required": True}), ("--cloud", {"required": True}))
     cmd("mc-whoami", mc_whoami)
+    cmd("mc-wire", mc_wire, ("--off", {"action": "store_true"}), ("--no-deploy", {"action": "store_true"}))
     cmd("mc-plan-summary", mc_plan_summary, ("--env", {"default": "multicloud"}), ("--plan", {"default": "plan.tfplan"}))
     cmd("gateway-tools", gateway_tools, ("--url", {"required": True}))
     cmd("gcp-armor-test", gcp_armor_test)
