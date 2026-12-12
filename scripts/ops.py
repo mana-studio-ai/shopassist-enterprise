@@ -192,8 +192,8 @@ def _cloud(agent: str) -> str:
 def mc_ask(a):
     """Une demande de client à travers les trois clouds (modules 10.5 et 10.6) : réponse, puis trace avec le cloud
     de chaque agent appelé et l'état du disjoncteur. --approve valide une demande mise en attente (opérateur)."""
-    users = {"sarah": "C001", "karim": "C002"}
-    token = sh(f"make -s aws-token USER={a.user}", quiet=True)
+    users = {"sarah": "C001", "karim": "C002", "ops": "OPS", "operator": "OPS"}
+    token = sh(f"make -s aws-token USER={'ops' if a.user == 'operator' else a.user}", quiet=True)
     headers = {"Authorization": f"Bearer {token}"}
     base = api_url("aws")
     thread = a.thread or f"mc-{int(time.time())}"
@@ -217,9 +217,10 @@ def mc_ask(a):
 
     show(r)
     print(f"({(time.perf_counter() - started):.0f} s)")
-    if a.approve and r["thread_id"] in {p["thread_id"] for p in httpx.get(f"{base}/approvals", headers=headers).json()}:
-        print("\nOpérateur : demande approuvée")
-        resp = httpx.post(f"{base}/approvals/{r['thread_id']}", headers=headers, json={"approved": True}, timeout=300)
+    if (a.approve or a.reject) and r["thread_id"] in {p["thread_id"] for p in httpx.get(f"{base}/approvals", headers=headers).json()}:
+        print(f"\nOpérateur : demande {'refusée' if a.reject else 'approuvée'}")
+        resp = httpx.post(f"{base}/approvals/{r['thread_id']}", headers=headers, json={"approved": not a.reject},
+                          timeout=300)
         if resp.is_success:
             show(resp.json())
         else:
@@ -477,7 +478,7 @@ if __name__ == "__main__":
     cmd("mc-whoami", mc_whoami)
     cmd("mc-adopt", mc_adopt)
     cmd("mc-ask", mc_ask, ("message", {}), ("--user", {"default": "sarah"}), ("--thread", {"default": ""}),
-        ("--approve", {"action": "store_true"}))
+        ("--approve", {"action": "store_true"}), ("--reject", {"action": "store_true"}))
     cmd("mc-wire", mc_wire, ("--off", {"action": "store_true"}), ("--no-deploy", {"action": "store_true"}))
     cmd("mc-plan-summary", mc_plan_summary, ("--env", {"default": "multicloud"}), ("--plan", {"default": "plan.tfplan"}))
     cmd("gateway-tools", gateway_tools, ("--url", {"required": True}))
