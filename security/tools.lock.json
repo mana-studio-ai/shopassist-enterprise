@@ -1,0 +1,9 @@
+{
+ "http://localhost:8100/mcp": {
+  "list_orders": "963563c244fed5075aa28fd439e49976b8eec32408621969a33a2f0a091f25c2",
+  "get_order_status": "cd6d3ab16baa84e3b1035fd0fe7f5c3568a14407e77264d13832c3540f3e8d90",
+  "get_tracking": "29732fcde377a178019347d5490556d6c2120475edeae9f1de038ee9e51c84d2",
+  "check_stock": "7731c6f2a29fadefd26f856228944986312868a5f88e57e000dbc3c9c051b495",
+  "update_delivery_contact": "f3f1751116f1be9e5736328b87c9e9781a8b6c61580c3df104d2f6aeec7de099"
+ }
+}
