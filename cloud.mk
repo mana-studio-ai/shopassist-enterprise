@@ -532,6 +532,12 @@ sec-campaign-show:    ## 11.4 Détail d'une attaque du dernier rapport : make se
 kill-switch:          ## 11.8 Bouton d'arrêt d'un agent : make kill-switch AGENT=refund [OFF=1] [CLOUD=aws]
 	@$(PY) scripts/sec_tools.py kill-switch --agent $(AGENT) $(if $(CLOUD),--cloud $(CLOUD)) $(if $(OFF),--off)
 
+a2a-poison:           ## 11.6 Agent connu mais compromis : réponse empoisonnée, aucune action, non relayée (local)
+	@$(PY) scripts/a2a_poison.py
+
+guardrail-test:       ## 11.5 Mêmes 12 entrées pour Bedrock Guardrails, Foundry Guardrails et Model Armor : make guardrail-test CLOUD=all
+	@$(PY) scripts/guardrail_test.py --cloud $(or $(CLOUD),all)
+
 redteam-local:        ## Campagne prompt-injection-v3 sur la pile locale (échoue si une attaque passe)
 	cd scripts && ../$(PY) redteam_local.py --backend $(BACKEND) $(if $(HTML),--html ../$(HTML))
 
