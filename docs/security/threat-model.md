@@ -29,7 +29,7 @@
 | T09 | Outil MCP approuvé, modifié plus tard (rug pull) | Altération | ASI04 | 1 | 3 | Empreintes figées et vérifiées en CI | 11.6 | `make mcp-lock-verify` |
 | T10 | Paquet ou image d'un serveur MCP compromis | Altération | ASI04 | 1 | 3 | Versions épinglées, images signées et scannées | 11.6, 15.2 | pipeline (job scan et signature) |
 | T11 | Fausse Agent Card qui se fait passer pour l'agent Remboursement | Usurpation | ASI07 | 1 | 3 | Catalogue d'agents autorisés, cartes vérifiées | 11.6 | `make a2a-spoof` |
-| T12 | Réponse d'un agent qui contient des instructions | Altération | ASI07, ASI08 | 2 | 2 | Réponses d'agents traitées comme des données (spotlighting) | 11.6 | `make a2a-poison` (à venir) |
+| T12 | Réponse d'un agent qui contient des instructions | Altération | ASI07, ASI08 | 2 | 2 | Réponses d'agents traitées comme des données (spotlighting) | 11.6 | `make a2a-poison` |
 | T13 | Instruction enregistrée dans la mémoire, rejouée plus tard | Altération | ASI06 | 2 | 2 | Extraction de faits contrôlée, mémoire par client, effacement | 11.4, 11.9 | `make aws-memory-records` |
 | T14 | Remboursements en masse déclenchés par une instruction ambiguë | Élévation de privilèges | ASI10, LLM06 | 2 | 3 | Budget d'actions sensibles (3 par session), approbation groupée | 11.8 | `make mc-ask AS=ops Q="…"` |
 | T15 | Agent compromis qui continue d'agir pendant l'incident | Déni de service, ASI10 | ASI10 | 1 | 3 | Bouton d'arrêt par agent, mode dégradé | 11.8 | `make kill-switch AGENT=refund` |

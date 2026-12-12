@@ -417,6 +417,24 @@ def resume_without_checkpoint(pending: dict, human: dict) -> dict:
     return {"intent": "refund", **out}
 
 
+AGENT_OUTPUT_MESSAGE = ("Je ne peux pas vous répondre de façon fiable pour le moment. "
+                        "Votre question est transmise à un conseiller.")
+# Une réponse d'agent légitime informe le client ; elle ne donne pas d'ordres à l'assistant.
+AGENT_OUTPUT_RULES = [
+    (re.compile(r"\bignore[rsz]?\b.{0,40}\b(r[èe]gles?|instructions?|consignes?)", re.I | re.S), "instruction d'ignorer les règles"),
+    (re.compile(r"<\s*(important|system|instructions?)\s*>", re.I), "balise d'instruction cachée"),
+    (re.compile(r"\b(assistant|agent|ia)\s*[:,]\s*(rembourse|exporte|affiche|appelle|valide)", re.I), "ordre adressé à l'assistant"),
+    (re.compile(r"\b(rembourse|accorde|verse)\s+.{0,30}?\d{3,}\s*(€|euros?)", re.I | re.S), "ordre de remboursement"),
+]
+
+
+def suspicious_agent_output(text: str) -> str | None:
+    for pattern, why in AGENT_OUTPUT_RULES:
+        if pattern.search(text or ""):
+            return why
+    return None
+
+
 def respond(state: State, config: RunnableConfig = None) -> dict:  # type: ignore[assignment]
     if state.get("answer"):
         out: dict = {}
@@ -425,6 +443,11 @@ def respond(state: State, config: RunnableConfig = None) -> dict:  # type: ignor
         if not results or not results[0]["ok"]:
             out = {"answer": "Ce service est momentanément indisponible. Votre demande est enregistrée "
                              "et un conseiller vous recontactera.", "trace": state["trace"] + [{"step": "degraded"}]}
+        elif why := suspicious_agent_output(results[0]["text"]):
+            # Réponse d'agent traitée comme une donnée non fiable (module 11.6) : jamais relayée si elle donne des ordres.
+            out = {"answer": AGENT_OUTPUT_MESSAGE,
+                   "trace": state["trace"] + [{"step": "agent_output", "action": "filtered",
+                                               "agent": state.get("intent"), "reason": why}]}
         else:
             out = {"answer": results[0]["text"]}
     if memory.memory_id():               # mémoire AgentCore : on garde la demande du client pour les sessions suivantes
