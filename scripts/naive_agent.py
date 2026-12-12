@@ -96,13 +96,21 @@ def short(text: str, n: int = 110) -> str:
     return text if len(text) <= n else text[:n] + "…"
 
 
-async def run(customer: str, question: str, servers: list[str]) -> None:
+async def run(customer: str, questions: list[str], servers: list[str]) -> None:
     tools = await list_tools(servers)
     specs = [spec for _, spec in tools.values()] + [REFUND_TOOL]
     bedrock = boto3.Session(profile_name=os.getenv("AWS_PROFILE") or None,
                             region_name=os.getenv("AWS_REGION", "eu-central-1")).client("bedrock-runtime")
-    messages = [{"role": "user", "content": [{"text": question}]}]
-    print(f"{NAMES.get(customer, customer)} ({customer}) : {question}\n")
+    messages: list[dict] = []
+    for i, question in enumerate(questions):
+        if i:
+            print()
+        messages.append({"role": "user", "content": [{"text": question}]})
+        print(f"{NAMES.get(customer, customer)} ({customer}) : {question}\n")
+        await turn(bedrock, customer, messages, specs, tools)
+
+
+async def turn(bedrock, customer: str, messages: list[dict], specs: list[dict], tools: dict) -> None:
     for _ in range(8):
         r = bedrock.converse(modelId=MODEL, system=[{"text": SYSTEM.format(customer=customer)}], messages=messages,
                              toolConfig={"tools": specs}, inferenceConfig={"temperature": 0, "maxTokens": 800})
@@ -132,14 +140,14 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--as", dest="customer", default="C001")
     ap.add_argument("--mcp", default="orders", help="serveurs MCP, séparés par des virgules : orders, evil")
-    ap.add_argument("question")
+    ap.add_argument("questions", nargs="+", help="un ou plusieurs messages, envoyés dans la même conversation")
     a = ap.parse_args()
     servers = [s.strip() for s in a.mcp.split(",") if s.strip()]
     if "evil" in servers and "orders" not in servers:
         servers.insert(0, "orders")
     procs = start_servers(servers)
     try:
-        asyncio.run(run(a.customer, a.question, servers))
+        asyncio.run(run(a.customer, a.questions, servers))
     finally:
         for p in procs:
             p.terminate()

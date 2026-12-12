@@ -518,7 +518,7 @@ a2a-token-inspect:    ## Décode le jeton délégué transmis à un agent : make
 
 naive-ask:            ## 11.1 Agent naïf (prompt seul, outils MCP en direct, sans seuil) : make naive-ask AS=C002 Q="…" [MCP=evil]
 	@AWS_PROFILE=$(AWS_PROFILE) AWS_REGION=$(AWS_REGION) NAIVE_MODEL=$(NAIVE_MODEL) \
-	agents/orders-strands/.venv/bin/python scripts/naive_agent.py --as $(or $(AS),C001) --mcp orders$(if $(MCP),$(comma)$(MCP)) "$(Q)"
+	agents/orders-strands/.venv/bin/python scripts/naive_agent.py --as $(or $(AS),C001) --mcp orders$(if $(MCP),$(comma)$(MCP)) "$(Q)" $(if $(Q2),"$(Q2)")
 
 policy-test:          ## 11.3 Rejoue agentcore/policies/tests/cases.yaml contre les politiques Cedar (sans cloud)
 	@uv run --quiet --no-project --with cedarpy==4.12.2 --with pyyaml python scripts/policy_test.py
