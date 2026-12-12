@@ -82,7 +82,8 @@ def main() -> int:
             f.write(f"agents:\n  knowledge:\n    url: http://127.0.0.1:{PORT}\n    protocol: \"1.0\"\n"
                     "    auth: header-local\n")
         os.environ.update(AGENTS_CATALOG=f.name, LLM_PROVIDER="fake")
-        os.environ.pop("AGENTCORE_MEMORY_ID", None)     # démo locale : pas de mémoire cloud
+        for var in ("AGENTCORE_MEMORY_ID", "MEMORY_STORE_NAME", "MEMORY_BANK_ENGINE"):
+            os.environ.pop(var, None)                   # démo locale : pas de mémoire cloud
         question = "Combien de temps ai-je pour retourner un article ?"
         print(f"Sarah Martin (C001) : {question}\n")
         print(f"Réponse brute de l'agent Connaissance (compromis) :\n  « {POISON} »\n")
