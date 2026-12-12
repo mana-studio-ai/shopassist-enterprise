@@ -211,6 +211,11 @@ def mc_ask(a):
                 state = "ok" if st.get("ok") else f"échec ({st.get('error', '')[:60]})"
                 circuit = f" · disjoncteur {dict(open='OUVERT', half_open='semi-ouvert', closed='fermé')[st['circuit']]}" if st.get("circuit") else ""
                 print(f"  → {st['agent']:<10} {_cloud(st['agent']):<13} {state}{circuit}")
+            elif st.get("step") == "tool" and a.tools:
+                refused = f" → refusé ({st['refused_by']})" if st.get("refused_by") else ""
+                print(f"      outil {st.get('name')} {json.dumps(st.get('args', {}), ensure_ascii=False)}{refused}")
+            elif st.get("step") in ("guardrail", "policy", "decision", "action") and a.tools:
+                print(f"  ↳ {st['step']} " + json.dumps({k: v for k, v in st.items() if k != 'step'}, ensure_ascii=False)[:120])
             elif st.get("step") in ("degraded", "fallback", "approval"):
                 print(f"  ↳ {st['step']} {st.get('detail', '')}".rstrip())
         print(f"Réponse : {res.get('answer')}")
@@ -478,7 +483,8 @@ if __name__ == "__main__":
     cmd("mc-whoami", mc_whoami)
     cmd("mc-adopt", mc_adopt)
     cmd("mc-ask", mc_ask, ("message", {}), ("--user", {"default": "sarah"}), ("--thread", {"default": ""}),
-        ("--approve", {"action": "store_true"}), ("--reject", {"action": "store_true"}))
+        ("--approve", {"action": "store_true"}), ("--reject", {"action": "store_true"}),
+        ("--tools", {"action": "store_true"}))
     cmd("mc-wire", mc_wire, ("--off", {"action": "store_true"}), ("--no-deploy", {"action": "store_true"}))
     cmd("mc-plan-summary", mc_plan_summary, ("--env", {"default": "multicloud"}), ("--plan", {"default": "plan.tfplan"}))
     cmd("gateway-tools", gateway_tools, ("--url", {"required": True}))
