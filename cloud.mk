@@ -469,8 +469,8 @@ mc-whoami:            ## 10.2 Identités obtenues par l'orchestrateur chez AWS, 
 mc-cards:             ## 10.3 Récupère et vérifie les Agent Cards du catalogue multi-cloud : make mc-cards [REQUIRE=refund=2.x]
 	@$(PY) scripts/a2a_tools.py cards --catalog multicloud $(if $(REQUIRE),--require $(REQUIRE))
 
-mc-ask:               ## 10.5 Une demande à travers les trois clouds : make mc-ask Q="…" [APPROVE=1] [THREAD=…]
-	@$(OPS) mc-ask "$(Q)" $(if $(AS),--user $(AS)) $(if $(filter reject,$(APPROVE)),--reject,$(if $(APPROVE),--approve)) $(if $(THREAD),--thread $(THREAD))
+mc-ask:               ## 10.5 Une demande à travers les trois clouds : make mc-ask Q="…" [AS=karim|ops] [APPROVE=1|reject] [THREAD=…] [TOOLS=1]
+	@$(OPS) mc-ask "$(Q)" $(if $(AS),--user $(AS)) $(if $(filter reject,$(APPROVE)),--reject,$(if $(APPROVE),--approve)) $(if $(THREAD),--thread $(THREAD)) $(if $(TOOLS),--tools)
 
 mc-plan-summary:      ## Compte les ressources du plan par provider
 	@$(OPS) mc-plan-summary --env $${ENV:-multicloud}

@@ -28,6 +28,7 @@ from shopassist_domain.rules import LATE_DELIVERY_GESTURE_EUR, SENSITIVE_ACTIONS
 
 from .a2a_client import AgentUnavailable, call_agent, safe_error
 from . import memory
+from .pii import mask
 from .pricing import cost_eur
 from shopassist_domain.agentcore import guardrail_config
 
@@ -283,8 +284,8 @@ def tool_steps(agent: str, r: dict, parent: dict | None = None) -> list[dict]:
     parent = parent or {}
     steps = []
     for c in r.get("tool_calls") or []:
-        steps.append({"step": "tool", "agent": agent, "name": c.get("name"), "args": c.get("args", {}),
-                      "output": c.get("output"), "latency_ms": c.get("latency_ms"),
+        steps.append({"step": "tool", "agent": agent, "name": c.get("name"), "args": mask(c.get("args", {})),
+                      "output": mask(c.get("output")), "latency_ms": c.get("latency_ms"),
                       "customer_filter": c.get("customer_filter"), "identity_check": c.get("identity_check"),
                       "refused_by": c.get("refused_by"),
                       "agent_model": parent.get("model"), "agent_tokens": parent.get("tokens"),
