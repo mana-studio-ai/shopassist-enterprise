@@ -499,13 +499,13 @@ teardown-all:         ## Détruit tout, dans l'ordre (question finale sur les ba
 
 # --- Sécurité (module 11) ------------------------------------------------------------------------------
 mcp-scan:             ## Analyse des descriptions d'outils MCP : make mcp-scan URL=http://localhost:8199/mcp
-	mcp-servers/orders/.venv/bin/python scripts/mcp_scan.py $(URL)
+	@mcp-servers/orders/.venv/bin/python scripts/mcp_scan.py $(URL)
 
 mcp-lock:             ## Verrouille les empreintes des outils approuvés
-	mcp-servers/orders/.venv/bin/python scripts/mcp_scan.py $(URL) --lock
+	@mcp-servers/orders/.venv/bin/python scripts/mcp_scan.py $(URL) --lock
 
 mcp-lock-verify:      ## Échoue si un outil a changé depuis son approbation
-	mcp-servers/orders/.venv/bin/python scripts/mcp_scan.py $(URL) --verify
+	@mcp-servers/orders/.venv/bin/python scripts/mcp_scan.py $(URL) --verify
 
 evil-mcp:             ## Lance le serveur MCP piégé de la démo (port 8199, jamais en production)
 	mcp-servers/orders/.venv/bin/python mcp-servers/evil-catalog/server.py

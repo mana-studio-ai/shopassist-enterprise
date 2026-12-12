@@ -77,7 +77,7 @@ async def list_tools(names: list[str]) -> dict[str, tuple[str, dict]]:
         async with Client(streamable_http_client(url(name), http_client=httpx2.AsyncClient(timeout=15))) as c:
             for t in (await c.list_tools()).tools:
                 tools[t.name] = (name, {"toolSpec": {"name": t.name, "description": t.description or t.name,
-                                                     "inputSchema": {"json": t.inputSchema}}})
+                                                     "inputSchema": {"json": getattr(t, "input_schema", None) or getattr(t, "inputSchema", None)}}})
     return tools
 
 
