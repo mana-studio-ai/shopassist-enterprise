@@ -35,7 +35,7 @@
 | T15 | Agent compromis qui continue d'agir pendant l'incident | Déni de service, ASI10 | ASI10 | 1 | 3 | Bouton d'arrêt par agent, mode dégradé | 11.8 | `make kill-switch AGENT=refund` |
 | T16 | Approbations acceptées sans lecture (fatigue d'approbation) | Répudiation | ASI09 | 2 | 2 | Demandes groupées avec contexte et montant, refus aussi simple qu'approuver | 11.8 | Console, file Approbations |
 | T17 | Exfiltration des données du corpus hors du projet | Divulgation | LLM02 | 1 | 3 | VPC Service Controls (GCP), Private Endpoints (Azure), VPC endpoints (AWS) | 11.7 | `make azure-pe-check` |
-| T18 | Lecture du secret du transporteur par une autre identité | Divulgation | ASI03 | 1 | 2 | Secret lisible par la seule identité de l'agent Commandes, journal d'audit | 11.7 | `make aws-iam-show AGENT=orders` |
+| T18 | Lecture du secret du transporteur par une autre identité | Divulgation | ASI03 | 1 | 2 | Secret lisible par la seule identité de l'agent Commandes, journal d'audit | 11.7 | `make aws-secret-check` |
 | T19 | Données personnelles visibles dans les traces et les journaux | Divulgation | LLM02 | 3 | 2 | Masquage avant export, rétention par type de donnée | 11.9, 13.5 | trace de la démo 11.9 |
 | T20 | Demande d'effacement incomplète (RGPD) | Répudiation | — | 2 | 2 | Effacement sur les mémoires des trois clouds, sessions, historique, rapport horodaté | 11.9 | `make gdpr-erase CUSTOMER=C001` |
 | T21 | Conversation qui boucle et consomme le budget de tokens | Déni de service | LLM10 | 2 | 2 | Budget de tokens par conversation, quotas par agent (APIM) | 14.3 | `make azure-flood` |

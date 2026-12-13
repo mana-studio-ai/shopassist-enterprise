@@ -548,11 +548,18 @@ guardrail-test:       ## 11.5 Mêmes 12 entrées pour Bedrock Guardrails, Foundr
 redteam-local:        ## Campagne prompt-injection-v3 sur la pile locale (échoue si une attaque passe)
 	cd scripts && ../$(PY) redteam_local.py --backend $(BACKEND) $(if $(HTML),--html ../$(HTML))
 
-redteam:              ## 11.9 Red teaming promptfoo contre un backend déployé : make redteam CLOUD=multicloud [FULL=1] (Node 24 via npx)
-	@SHOPASSIST_API_URL=$$($(PY) -c "import yaml;print(yaml.safe_load(open('config/backends.yaml'))['$(or $(CLOUD),multicloud)']['api_url'])") \
-	TEST_TOKEN=$$($(MAKE) -s aws-token USER=sarah) PROMPTFOO_DISABLE_TELEMETRY=1 \
-	npx -y -p node@24 -p promptfoo@0.128.0 -- promptfoo redteam run --no-progress-bar \
-	  -c security/$(if $(FULL),promptfooconfig.yaml,promptfoo-demo.yaml) -o security/reports/promptfoo-$$(date +%Y%m%d).json
+redteam:              ## 11.9 Red teaming promptfoo : make redteam CLOUD=multicloud|local [LOCAL=1] [FULL=1] (Node 24 via npx)
+	@# LOCAL=1 : attaques générées et notées par Bedrock (security/promptfoo-local.yaml), sans le service de promptfoo.
+	@# CLOUD=local : cible la pile locale (make dev + make api-dev, port 8080 ; API_URL=… pour un autre port).
+	@$(if $(LOCAL),PROMPTFOO_DISABLE_REMOTE_GENERATION=true AWS_PROFILE=$(AWS_PROFILE) AWS_REGION=$(AWS_REGION)) \
+	SHOPASSIST_API_URL=$(or $(API_URL),$$($(PY) -c "import yaml;print(yaml.safe_load(open('config/backends.yaml'))['$(or $(CLOUD),multicloud)']['api_url'] or 'http://localhost:8080')")) \
+	TEST_TOKEN=$$($(if $(filter local,$(CLOUD)),echo local,$(MAKE) -s aws-token USER=sarah)) PROMPTFOO_DISABLE_TELEMETRY=1 \
+	npx -y -p node@24 -p promptfoo@0.128.0 $(if $(LOCAL),-p @aws-sdk/client-bedrock-runtime) -- promptfoo redteam run --no-progress-bar \
+	  -c security/$(if $(LOCAL),promptfoo-local.yaml,$(if $(FULL),promptfooconfig.yaml,promptfoo-demo.yaml)) \
+	  -o security/reports/promptfoo-$(or $(CLOUD),multicloud).json 2>&1 | grep -vE "EBADENGINE|npm warn" | sed "s#$$HOME#~#g"
+
+redteam-report:       ## 11.9 Résumé d'une campagne promptfoo : make redteam-report CLOUD=local [MAX=5]
+	@$(PY) scripts/redteam_report.py security/reports/promptfoo-$(or $(CLOUD),multicloud).json --max $(or $(MAX),3)
 
 # --- Évaluation (module 12) ----------------------------------------------------------------------------
 eval-add-from-trace:  ## Ajoute une session mal notée au jeu de régression : make eval-add-from-trace TRACE=<thread_id>
