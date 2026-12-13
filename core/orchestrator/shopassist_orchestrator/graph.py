@@ -67,14 +67,15 @@ def route_by_rules(question: str) -> Intent:
         return "refund"
     if re.search(r"rapport|statistique|analyse", q):
         return "analyst"
-    if _ORDER.search(q) or re.search(r"commande|colis|suivi|stock", q):
+    if _ORDER.search(q) or re.search(r"commande|colis|suivi|stock|contact|téléphone|e-mail", q):
         return "orders"
     return "knowledge"
 
 
 ROUTER_PROMPT = (
     "Tu es le routeur de l'assistant d'une boutique en ligne. Classe la demande du client dans une seule catégorie :\n"
-    "- orders : statut d'une commande, suivi d'un colis, stock d'un produit ;\n"
+    "- orders : statut d'une commande, suivi d'un colis, stock d'un produit, modification du téléphone ou de l'e-mail "
+    "de contact pour la livraison ;\n"
     "- knowledge : politiques de la boutique (retours, livraison, garantie) et questions sur les produits ;\n"
     "- refund : demande de remboursement ;\n"
     "- analyst : rapport ou statistiques (opérateurs).\n"
