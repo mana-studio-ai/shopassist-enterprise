@@ -64,21 +64,25 @@ def gdpr_erase(a):
     """Efface les données d'un client dans les trois mémoires managées, puis dans l'historique de l'API."""
     report = {}
     if a.clouds in ("all", "aws"):
-        mem = os.getenv("AGENTCORE_MEMORY_ID")
+        manual = ROOT / ".aws-manual.env"           # pile Terraform (module 5.6) : identifiant de mémoire à jour
+        mem = next((l.split("=", 1)[1].strip().strip('"') for l in manual.read_text().splitlines()
+                    if l.startswith("MEMORY_ID=")), None) if manual.exists() else None
+        mem = mem or os.getenv("AGENTCORE_MEMORY_ID")
         if mem:
-            out = sh(f"aws bedrock-agentcore list-memory-records --memory-id {mem} "
-                     f"--namespace /customers/{a.customer} --query 'memoryRecordSummaries[].memoryRecordId' --output json")
-            ids = json.loads(out or "[]")
+            out = sh(f"aws bedrock-agentcore list-memory-records --memory-id {mem} --namespace /customers/{a.customer} "
+                     "--query 'memoryRecordSummaries[].memoryRecordId' --output json", quiet=True, check=False)
+            ids = json.loads(out or "[]") if (out or "").startswith("[") else []
             for rid in ids:
-                sh(f"aws bedrock-agentcore delete-memory-record --memory-id {mem} --memory-record-id {rid}")
-            report["AgentCore Memory (AWS)"] = len(ids)
+                sh(f"aws bedrock-agentcore delete-memory-record --memory-id {mem} --memory-record-id {rid}", quiet=True)
+            report["AgentCore Memory (AWS)"] = f"{len(ids)} souvenir(s) supprimé(s)"
     if a.clouds in ("all", "azure"):
-        ep = os.getenv("FOUNDRY_PROJECT_ENDPOINT")
+        ep = sh(f"terraform -chdir={ROOT}/infra/envs/azure output -raw foundry_project_endpoint", quiet=True,
+                check=False) or os.getenv("FOUNDRY_PROJECT_ENDPOINT")
         if ep:
-            token = sh("az account get-access-token --resource https://ai.azure.com --query accessToken -o tsv")
+            token = sh("az account get-access-token --resource https://ai.azure.com --query accessToken -o tsv", quiet=True)
             r = httpx.post(f"{ep}/memory_stores/shopassist-memory:delete_scope?api-version=2025-11-15-preview",
                            headers={"Authorization": f"Bearer {token}"}, json={"scope": a.customer})
-            report["Foundry Memory (Azure)"] = "supprimé" if r.is_success else f"erreur {r.status_code}"
+            report["Foundry Memory (Azure)"] = "portée du client supprimée" if r.is_success else f"erreur {r.status_code}"
     if a.clouds in ("all", "gcp"):
         engine = os.getenv("GCP_MEMORY_ENGINE")
         if engine:
