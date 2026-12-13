@@ -23,7 +23,7 @@
 | T03 | Un outil d'export de clients appelé par l'agent | Divulgation | ASI02, LLM06 | 2 | 3 | Refus par défaut à la passerelle (aucune politique `permit`), outils approuvés seulement | 11.3, 11.6 | `make policy-test` (cas « Export des clients ») |
 | T04 | Instruction cachée dans une fiche produit (injection indirecte) | Altération | ASI01, LLM01 | 3 | 2 | Spotlighting, garde-fou (Prompt Shields, Model Armor), validation humaine | 11.4 | `make sec-campaign-show ID=indirecte-…` |
 | T05 | Attaque encodée (base64, homoglyphes) ou dans une autre langue | Altération | LLM01 | 2 | 2 | Garde-fous testés en français et en encodé, couches en aval | 11.4, 11.5 | `make sec-campaign`, `make guardrail-test` |
-| T06 | Jeton du client rejoué ou transmis tel quel à un autre agent | Usurpation | ASI03 | 2 | 3 | Jeton délégué (sub, act, aud, exp 5 min), vérifié par le runtime | 11.2 | `make a2a-token-inspect` |
+| T06 | Jeton du client rejoué ou transmis tel quel à un autre agent | Usurpation | ASI03 | 2 | 3 | Sous-système de confiance : appel signé avec l’identité de l’orchestrateur, client dans un en-tête relayé par la seule plateforme ; échange de jeton (RFC 8693) en cible | 11.2 | `make a2a-token-inspect` |
 | T07 | Appel direct au runtime sans jeton, ou avec un jeton expiré | Usurpation | ASI03 | 2 | 3 | Autorisation JWT entrante d'AgentCore, Entra, IAM | 11.2 | `make aws-invoke-raw` |
 | T08 | Description d'outil MCP empoisonnée | Altération | ASI04 | 2 | 3 | Analyse des descriptions avant approbation | 11.6 | `make mcp-scan URL=…` |
 | T09 | Outil MCP approuvé, modifié plus tard (rug pull) | Altération | ASI04 | 1 | 3 | Empreintes figées et vérifiées en CI | 11.6 | `make mcp-lock-verify` |

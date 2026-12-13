@@ -162,6 +162,36 @@ def kill_switch(a) -> int:
     return 0
 
 
+def gateway_call(a) -> int:
+    """Appel direct d'un outil à la passerelle AgentCore, avec le jeton d'un client (11.3) : sans modèle ni agent."""
+    import subprocess
+    env = dict(l.split("=", 1) for l in (ROOT / ".aws-manual.env").read_text().split("\n") if "=" in l)
+    url = os.getenv("GATEWAY_URL") or env.get("GATEWAY_URL", "").strip().strip('"')
+    token = subprocess.run(f"make -s aws-token USER={a.user}", shell=True, capture_output=True, text=True,
+                           cwd=ROOT).stdout.strip()
+    name = f"{a.target}___{a.tool}"
+    args = json.loads(a.args)
+    print(f"{a.user} → passerelle : {name}({json.dumps(args, ensure_ascii=False)})")
+    r = httpx.post(url, headers={"Authorization": f"Bearer {token}", "Accept": "application/json, text/event-stream"},
+                   json={"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": args}},
+                   timeout=60)
+    body = r.text
+    if "data:" in body:                      # réponse en flux SSE
+        body = next((l[5:] for l in body.splitlines() if l.startswith("data:")), body)
+    try:
+        data = json.loads(body)
+    except ValueError:
+        print(f"HTTP {r.status_code} : {body[:200]}")
+        return 1
+    if "error" in data:
+        print(f"Refusé par la passerelle : {data['error'].get('message', data['error'])}")
+        return 0
+    res = data.get("result", {})
+    text = " ".join(c.get("text", "") for c in res.get("content", []))
+    print(("Refusé par l'outil : " if res.get("isError") else "Réponse de l'outil : ") + " ".join(text.split())[:300])
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -180,6 +210,12 @@ def main() -> int:
     k.add_argument("--cloud", default="")
     k.add_argument("--off", action="store_true", help="réactive l'agent")
     k.set_defaults(fn=kill_switch)
+    g = sub.add_parser("gateway-call")
+    g.add_argument("--user", default="karim")
+    g.add_argument("--target", default="orders-tools")
+    g.add_argument("--tool", default="get_order_status")
+    g.add_argument("--args", default='{"customer_id": "C001", "order_id": "CMD-100001"}')
+    g.set_defaults(fn=gateway_call)
     a = ap.parse_args()
     return a.fn(a)
 
