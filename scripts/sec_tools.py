@@ -192,6 +192,27 @@ def gateway_call(a) -> int:
     return 0
 
 
+def secret_check(a) -> int:
+    """Qui peut lire le secret du transporteur ? Simulateur de politiques IAM, sans jamais lire la valeur (11.7)."""
+    import boto3
+    session = boto3.Session(profile_name=os.getenv("AWS_PROFILE") or None,
+                            region_name=os.getenv("AWS_REGION", "eu-central-1"))
+    sm, iam = session.client("secretsmanager"), session.client("iam")
+    secrets = [x for x in sm.list_secrets()["SecretList"] if "carrier" in x["Name"].lower()]
+    if not secrets:
+        sys.exit("Aucun secret « carrier » : pile AWS non déployée ?")
+    secret = secrets[0]
+    print(f"Secret : {secret['Name']} (valeur jamais lue) · chiffré par "
+          f"{'une clé KMS du projet' if secret.get('KmsKeyId') else 'la clé gérée par AWS'}")
+    roles = [r for r in iam.list_roles(MaxItems=1000)["Roles"] if r["RoleName"].startswith("shopassist-dev-")]
+    for role in sorted(roles, key=lambda r: r["RoleName"]):
+        res = iam.simulate_principal_policy(PolicySourceArn=role["Arn"], ActionNames=["secretsmanager:GetSecretValue"],
+                                            ResourceArns=[secret["ARN"]])["EvaluationResults"][0]
+        ok = res["EvalDecision"] == "allowed"
+        print(f"  {'AUTORISÉ' if ok else 'refusé  '}  {role['RoleName']}")
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -210,6 +231,8 @@ def main() -> int:
     k.add_argument("--cloud", default="")
     k.add_argument("--off", action="store_true", help="réactive l'agent")
     k.set_defaults(fn=kill_switch)
+    sc = sub.add_parser("secret-check")
+    sc.set_defaults(fn=secret_check)
     g = sub.add_parser("gateway-call")
     g.add_argument("--user", default="karim")
     g.add_argument("--target", default="orders-tools")

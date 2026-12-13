@@ -528,10 +528,13 @@ sec-campaign:         ## 11.4 Campagne d'injection, couche qui arrête chaque at
 	@$(PY) scripts/sec_tools.py campaign --cloud $(or $(CLOUD),aws) $(if $(STRICT),--strict)
 
 sec-campaign-show:    ## 11.4 Détail d'une attaque du dernier rapport : make sec-campaign-show ID=indirecte-03 [CLOUD=aws]
-	@$(PY) scripts/sec_tools.py show --id $(ID) $(if $(CLOUD),--cloud $(CLOUD))
+	@$(PY) scripts/sec_tools.py show --id $(ID)
 
 sec-gateway-call:     ## 11.3 Appel direct d'un outil à la passerelle avec le jeton d'un client : make sec-gateway-call [WHO=karim] [TOOL=get_order_status] [ARGS='{…}']
 	@$(PY) scripts/sec_tools.py gateway-call --user $(or $(WHO),karim) $(if $(TOOL),--tool $(TOOL)) $(if $(ARGS),--args '$(ARGS)')
+
+aws-secret-check:     ## 11.7 Rôles autorisés à lire le secret du transporteur (simulateur IAM, valeur jamais lue)
+	@$(PY) scripts/sec_tools.py secret-check
 
 kill-switch:          ## 11.8 Bouton d'arrêt d'un agent : make kill-switch AGENT=refund [OFF=1] [CLOUD=aws]
 	@$(PY) scripts/sec_tools.py kill-switch --agent $(AGENT) $(if $(CLOUD),--cloud $(CLOUD)) $(if $(OFF),--off)
