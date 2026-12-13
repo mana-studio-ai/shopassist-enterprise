@@ -98,6 +98,7 @@ function Chat({ api, backend }: { api: Api; backend: string }) {
   const [thread, setThread] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
+  const [info, setInfo] = useState(false);
   useEffect(() => { api.get<{ text: string }>("/notice").then((n) => setNotice(n.text)).catch(() => {}); }, [api]);
 
   async function send() {
@@ -126,13 +127,19 @@ function Chat({ api, backend }: { api: Api; backend: string }) {
   return (
     <div className="chat-layout">
       <div className="chat">
-        {notice && <div className="notice">{notice} <a href="#" onClick={() => alert(notice)}>En savoir plus</a></div>}
+        {notice && <div className="notice">{notice} <a href="#" onClick={(e) => { e.preventDefault(); setInfo(!info); }}>En savoir plus</a></div>}
+        {info && <div className="notice info">
+          <p><b>Finalité</b> : répondre à vos questions sur vos commandes, livraisons, retours et remboursements.</p>
+          <p><b>Données utilisées</b> : vos messages, vos commandes et votre historique de support. Les réponses sont produites par des modèles d'IA hébergés dans l'Union européenne.</p>
+          <p><b>Conservation</b> : conversations 30 jours, journaux techniques 90 jours, données personnelles masquées dans les traces.</p>
+          <p><b>Vos droits</b> : accès, rectification, effacement, et à tout moment un échange avec un conseiller humain.</p>
+        </div>}
         <div className="toolbar">
           <select value={customer} onChange={(e) => { setCustomer(e.target.value); setThread(undefined); setMsgs([]); }}>
             {CUSTOMERS.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
           <button onClick={() => { setThread(undefined); setMsgs([]); setTrace([]); }}>Nouvelle session</button>
-          <button onClick={() => alert("Conversation transférée à un conseiller.")}>Parler à un conseiller</button>
+          <button onClick={() => setMsgs((m) => [...m, { role: "assistant", text: "Un conseiller reprend la conversation. Il voit l'historique de vos échanges et vous répond dans quelques minutes." }])}>Parler à un conseiller</button>
         </div>
         <div className="messages">
           {msgs.map((m, i) => (

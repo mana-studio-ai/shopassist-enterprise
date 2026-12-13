@@ -533,6 +533,9 @@ sec-campaign-show:    ## 11.4 Détail d'une attaque du dernier rapport : make se
 sec-gateway-call:     ## 11.3 Appel direct d'un outil à la passerelle avec le jeton d'un client : make sec-gateway-call [WHO=karim] [TOOL=get_order_status] [ARGS='{…}']
 	@$(PY) scripts/sec_tools.py gateway-call --user $(or $(WHO),karim) $(if $(TOOL),--tool $(TOOL)) $(if $(ARGS),--args '$(ARGS)')
 
+aws-guardrail-show:   ## 11.5 Résumé du garde-fou Bedrock déployé (filtres, sujets, données personnelles, versions)
+	@AWS_PROFILE=$(AWS_PROFILE) AWS_REGION=$(AWS_REGION) $(PY) scripts/guardrail_show.py
+
 aws-secret-check:     ## 11.7 Rôles autorisés à lire le secret du transporteur (simulateur IAM, valeur jamais lue)
 	@$(PY) scripts/sec_tools.py secret-check
 
