@@ -16,7 +16,7 @@ from starlette.routing import Route
 
 from shopassist_domain import agentcore
 
-from .graph import build_graph, initial_state, resume_without_checkpoint
+from .graph import DISABLED_AGENTS, build_graph, initial_state, resume_without_checkpoint
 
 GRAPH = build_graph()
 
@@ -111,6 +111,7 @@ async def _invoke(body: dict) -> JSONResponse:
     if body.get("question") == "__whoami__" and os.getenv("ALLOW_WHOAMI") == "true":
         from .whoami import report
         return JSONResponse({"thread_id": thread_id, "whoami": report()})
+    DISABLED_AGENTS.set(frozenset(body.get("disabled_agents") or []))   # bouton d'arrêt transmis par l'API
     if "resume" in body:
         if (await GRAPH.aget_state(cfg)).next:            # fil interrompu présent dans cette microVM
             out = await GRAPH.ainvoke(Command(resume=body["resume"]), cfg)

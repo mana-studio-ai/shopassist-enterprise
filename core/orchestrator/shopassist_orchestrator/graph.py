@@ -9,6 +9,7 @@ import asyncio
 import json
 import logging
 import os
+from contextvars import ContextVar
 import random
 import re
 import time
@@ -229,9 +230,20 @@ class CircuitBreaker:
 BREAKER = CircuitBreaker()
 
 
+# Bouton d'arrêt (module 11.8) : agents désactivés par l'API pour la requête en cours, ou par la variable DISABLED_AGENTS.
+DISABLED_AGENTS: ContextVar[frozenset] = ContextVar("disabled_agents", default=frozenset())
+
+
+def disabled_agents() -> set[str]:
+    return set(DISABLED_AGENTS.get()) | {a.strip() for a in os.getenv("DISABLED_AGENTS", "").split(",") if a.strip()}
+
+
 async def _ask(agent: str, text: str, state: State) -> dict:
     entry = load_catalog()[agent]
     url, version = pick_endpoint(entry)
+    if agent in disabled_agents():            # agent arrêté par un administrateur : aucun appel, réponse dégradée
+        return {"agent": agent, "ok": False, "version": version, "text": "", "circuit": BREAKER.status(agent),
+                "error": "agent désactivé (bouton d'arrêt)"}
     if BREAKER.status(agent) == "open":       # aucun appel réseau : réponse dégradée immédiate
         return {"agent": agent, "ok": False, "version": version, "text": "", "circuit": "open",
                 "error": "disjoncteur ouvert : agent non appelé"}

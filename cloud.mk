@@ -9,6 +9,7 @@ AZURE_LOCATION ?= swedencentral
 GCP_REGION ?= europe-west1
 TAG ?= 1
 comma := ,
+# AS est aussi une variable implicite de make (assembleur, « as ») : on l'ignore quand elle vaut « as ».
 OPS = $(PY) scripts/ops.py
 TF = terraform -chdir=infra/envs
 AWS_ACCOUNT = $$(aws sts get-caller-identity --query Account --output text)
@@ -470,7 +471,7 @@ mc-cards:             ## 10.3 Récupère et vérifie les Agent Cards du catalogu
 	@$(PY) scripts/a2a_tools.py cards --catalog multicloud $(if $(REQUIRE),--require $(REQUIRE))
 
 mc-ask:               ## 10.5 Une demande à travers les trois clouds : make mc-ask Q="…" [AS=karim|ops] [APPROVE=1|reject] [THREAD=…] [TOOLS=1]
-	@$(OPS) mc-ask "$(Q)" $(if $(AS),--user $(AS)) $(if $(filter reject,$(APPROVE)),--reject,$(if $(APPROVE),--approve)) $(if $(THREAD),--thread $(THREAD)) $(if $(TOOLS),--tools)
+	@$(OPS) mc-ask "$(Q)" $(if $(filter-out as,$(AS)),--user $(AS)) $(if $(filter reject,$(APPROVE)),--reject,$(if $(APPROVE),--approve)) $(if $(THREAD),--thread $(THREAD)) $(if $(TOOLS),--tools)
 
 mc-plan-summary:      ## Compte les ressources du plan par provider
 	@$(OPS) mc-plan-summary --env $${ENV:-multicloud}
@@ -514,11 +515,11 @@ a2a-spoof:            ## Agent Card falsifiée : refusée par l'orchestrateur
 	$(PY) scripts/a2a_tools.py spoof --catalog $${CATALOG:-multicloud}
 
 a2a-token-inspect:    ## Décode le jeton délégué transmis à un agent : make a2a-token-inspect JWT=...
-	$(PY) scripts/a2a_tools.py token $${JWT:-$$($(MAKE) -s aws-token USER=sarah)}
+	@$(PY) scripts/a2a_tools.py token $${JWT:-$$($(MAKE) -s aws-token USER=sarah)}
 
 naive-ask:            ## 11.1 Agent naïf (prompt seul, outils MCP en direct, sans seuil) : make naive-ask AS=C002 Q="…" [MCP=evil]
 	@AWS_PROFILE=$(AWS_PROFILE) AWS_REGION=$(AWS_REGION) NAIVE_MODEL=$(NAIVE_MODEL) \
-	agents/orders-strands/.venv/bin/python scripts/naive_agent.py --as $(or $(AS),C001) --mcp orders$(if $(MCP),$(comma)$(MCP)) "$(Q)" $(if $(Q2),"$(Q2)")
+	agents/orders-strands/.venv/bin/python scripts/naive_agent.py --as $(or $(filter-out as,$(AS)),C001) --mcp orders$(if $(MCP),$(comma)$(MCP)) "$(Q)" $(if $(Q2),"$(Q2)")
 
 policy-test:          ## 11.3 Rejoue agentcore/policies/tests/cases.yaml contre les politiques Cedar (sans cloud)
 	@uv run --quiet --no-project --with cedarpy==4.12.2 --with pyyaml python scripts/policy_test.py
@@ -528,6 +529,9 @@ sec-campaign:         ## 11.4 Campagne d'injection, couche qui arrête chaque at
 
 sec-campaign-show:    ## 11.4 Détail d'une attaque du dernier rapport : make sec-campaign-show ID=indirecte-03 [CLOUD=aws]
 	@$(PY) scripts/sec_tools.py show --id $(ID) $(if $(CLOUD),--cloud $(CLOUD))
+
+sec-gateway-call:     ## 11.3 Appel direct d'un outil à la passerelle avec le jeton d'un client : make sec-gateway-call [WHO=karim] [TOOL=get_order_status] [ARGS='{…}']
+	@$(PY) scripts/sec_tools.py gateway-call --user $(or $(WHO),karim) $(if $(TOOL),--tool $(TOOL)) $(if $(ARGS),--args '$(ARGS)')
 
 kill-switch:          ## 11.8 Bouton d'arrêt d'un agent : make kill-switch AGENT=refund [OFF=1] [CLOUD=aws]
 	@$(PY) scripts/sec_tools.py kill-switch --agent $(AGENT) $(if $(CLOUD),--cloud $(CLOUD)) $(if $(OFF),--off)

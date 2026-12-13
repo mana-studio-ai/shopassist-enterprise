@@ -92,6 +92,8 @@ class RemoteOrchestrator:
                 body["pending"] = pending
         else:
             body.update(customer_id=payload["customer_id"], question=payload["question"])
+        if DISABLED:                          # bouton d'arrêt (11.8) : appliqué par l'orchestrateur déployé
+            body["disabled_agents"] = sorted(DISABLED)
         url, headers, auth = self._endpoint(body["thread_id"], cfg["configurable"].get("bearer"))
         opts = {k: v for k, v in (("auth", auth), ("transport", self.transport)) if v}
         async with httpx.AsyncClient(timeout=180, **opts) as c:

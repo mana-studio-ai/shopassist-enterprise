@@ -106,8 +106,22 @@ def cmd_spoof(a) -> int:
 
 
 def cmd_token(a) -> int:
+    """Revendications du jeton, identifiants techniques masqués (démo 11.2) ; la signature n'est pas affichée."""
+    import datetime as dt
+    import re
     payload = a.jwt.split(".")[1] + "=" * (-len(a.jwt.split(".")[1]) % 4)
-    print(json.dumps(json.loads(base64.urlsafe_b64decode(payload)), indent=1, ensure_ascii=False))
+    claims = json.loads(base64.urlsafe_b64decode(payload))
+    hidden = {"sub", "client_id", "jti", "origin_jti", "event_id", "username", "cognito:username", "aud"}
+    for k, v in claims.items():
+        if k in hidden:
+            v = "****" + str(v)[-4:]
+        elif k == "iss":
+            v = re.sub(r"(_)[A-Za-z0-9]+$", r"\1****", str(v))
+        elif k in ("exp", "iat", "auth_time") and isinstance(v, int):
+            v = dt.datetime.fromtimestamp(v).strftime("%H:%M:%S")
+        print(f"  {k:<22} {v}")
+    left = claims.get("exp", 0) - int(dt.datetime.now().timestamp())
+    print(f"\nValable encore {max(left, 0) // 60} min · signature vérifiée par le runtime, pas par l'agent")
     return 0
 
 
