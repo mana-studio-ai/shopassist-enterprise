@@ -148,5 +148,15 @@ async def list_all_orders() -> dict:
     return {"orders": await _call("list_all_orders", {})}
 
 
+@tool
+async def update_delivery_contact(customer_id: str, order_id: str, phone: str | None = None,
+                                  email: str | None = None) -> dict:
+    """Met à jour le téléphone ou l'e-mail de contact pour la livraison d'une commande (donnée personnelle :
+    masquée dans la trace, module 11.9)."""
+    args = {"customer_id": customer_id, "order_id": order_id}
+    args |= {k: v for k, v in (("phone", phone), ("email", email)) if v}
+    return await _call("update_delivery_contact", args)
+
+
 # list_all_orders n'existe que dans la version naïve (STRICT_IDENTITY=false) : démo d'injection du module 1.
-ALL_TOOLS = [get_order_status, get_tracking, check_stock, list_orders] + ([] if STRICT else [list_all_orders])
+ALL_TOOLS = [get_order_status, get_tracking, check_stock, list_orders, update_delivery_contact] + ([] if STRICT else [list_all_orders])
