@@ -312,7 +312,10 @@ async def feedback(body: FeedbackIn):
 
 @app.get("/feedback")
 async def list_feedback():
-    return [f for f in FEEDBACK if f["rating"] < 0]
+    """Avis négatifs, avec la question et la réponse de la conversation (liste « À revoir », module 12.7)."""
+    turns = {c["thread_id"]: c for c in CONVERSATIONS}
+    return [{**f, "question": turns.get(f["thread_id"], {}).get("question", ""),
+             "answer": turns.get(f["thread_id"], {}).get("answer", "")} for f in FEEDBACK if f["rating"] < 0]
 
 
 @app.post("/security/run")
@@ -340,7 +343,8 @@ async def security_run(campaign: str = "prompt-injection-v3"):
 async def evals():
     if not REPORTS.exists():
         return []
-    return [json.loads(p.read_text()) for p in sorted(REPORTS.glob("*.json"))]
+    reports = [json.loads(p.read_text()) for p in sorted(REPORTS.glob("*.json"))]
+    return [{k: v for k, v in r.items() if k != "rows"} for r in reports if isinstance(r, dict) and r.get("type")]
 
 
 @app.post("/admin/drill")

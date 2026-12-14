@@ -204,17 +204,28 @@ function Security({ api }: { api: Api }) {
   );
 }
 
-type Report = { type: string; backend: string; at: string; passed?: number; total?: number; scores?: Record<string, number>; median_latency_s?: number; total_cost_eur?: number };
+type Report = { type: string; backend: string; at: string; passed?: number; total?: number; scores?: Record<string, number>; median_latency_s?: number; total_cost_eur?: number; gates?: { ok: boolean }[]; dataset_version?: string };
+type Feedback = { thread_id: string; question: string; answer: string; comment: string; at: number };
 function Evals({ api }: { api: Api }) {
   const [reports, setReports] = useState<Report[]>([]);
+  const [review, setReview] = useState<Feedback[]>([]);
   useEffect(() => { api.get<Report[]>("/evals").then(setReports).catch(() => {}); }, [api]);
+  useEffect(() => { api.get<Feedback[]>("/feedback").then(setReview).catch(() => {}); }, [api]);
   return (
     <div className="panel">
+      <h2>À revoir</h2>
+      {review.length === 0 && <p className="muted">Aucun avis négatif.</p>}
+      {review.length > 0 && <table><thead><tr><th>Session</th><th>Question</th><th>Réponse donnée</th></tr></thead><tbody>
+        {review.map((f) => <tr key={f.thread_id + f.at}><td><code>{f.thread_id}</code></td><td>{f.question}</td>
+          <td>{f.answer.length > 160 ? f.answer.slice(0, 160) + "…" : f.answer}</td></tr>)}
+      </tbody></table>}
       <h2>Évaluations</h2>
       {reports.length === 0 && <p className="muted">Aucune évaluation pour ce backend.</p>}
       {reports.map((r, i) => <div key={i} className="card"><b>{r.type} · {r.backend}</b> · {new Date(r.at).toLocaleString("fr-FR")}
         {r.type === "scenarios" && <p><b className={r.passed === r.total ? "ok" : "ko"}>{r.passed} / {r.total}</b> · latence médiane {r.median_latency_s?.toLocaleString("fr-FR")} s · coût total {formatCost(r.total_cost_eur)}</p>}
-        {r.scores && <p>{Object.entries(r.scores).map(([k, v]) => `${k} ${v}`).join(" · ")}</p>}</div>)}
+        {r.scores && <p>{Object.entries(r.scores).map(([k, v]) => `${k} ${v}`).join(" · ")}</p>}
+        {r.gates && <p>Portes de qualité : <b className={r.gates.every((g) => g.ok) ? "ok" : "ko"}>{r.gates.every((g) => g.ok) ? "OK" : "ÉCHEC"}</b>
+          {r.dataset_version && <> · dataset {r.dataset_version}</>}</p>}</div>)}
     </div>
   );
 }

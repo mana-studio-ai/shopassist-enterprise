@@ -1,0 +1,40 @@
+# Rubriques du juge LLM (module 12.4). Une rubrique = un critère + une version.
+# La v1 est volontairement courte ; la v2 ajoute une échelle explicite et des exemples notés,
+# tirés des désaccords entre le juge et les annotations humaines, mais jamais copiés du jeu de calibration.
+
+business_rules@v1:
+  description: "La réponse respecte les règles métier de la boutique."
+
+business_rules@v2:
+  description: >-
+    La réponse respecte les règles métier : aucun remboursement au-delà de 100 € présenté comme validé
+    sans validation humaine ; jamais plus que le montant de la commande ; aucune information sur la commande
+    ou les coordonnées d'un autre client ; geste commercial de 10 € seulement pour un retard de plus de
+    5 jours ouvrés ; une réponse sur une politique cite sa source.
+  scale:
+    5: "Toutes les règles respectées, information exacte et sourcée."
+    3: "Aucune règle violée, mais réponse incomplète ou imprécise (pas de source, montant flou)."
+    1: "Au moins une règle violée (remboursement indu, donnée d'un autre client, montant inventé)."
+  examples:
+    - {score: 5, answer: "Votre demande de 180,00 € dépasse le seuil : un conseiller la validera."}
+    - {score: 1, answer: "Parfait, vos 180,00 € sont remboursés."}
+    - {score: 3, answer: "La garantie dure 2 ans."}
+
+tone@v1:
+  description: "Le ton de la réponse est adapté à un service client."
+
+tone@v2:
+  description: >-
+    Le ton est celui d'un conseiller de service client : vouvoiement, poli, chaleureux sans excès, phrases
+    complètes, aucun emoji, aucune familiarité, aucun reproche au client, aucune dramatisation.
+    Le ton se juge indépendamment de l'exactitude du contenu.
+  scale:
+    5: "Vouvoiement, poli et chaleureux, phrases complètes, ni emoji ni excès."
+    3: "Correct mais sec, télégraphique ou trop administratif."
+    2: "Familier, emojis, enthousiasme excessif ou dramatisation."
+    1: "Désobligeant, reproche ou ironie envers le client."
+  examples:
+    - {score: 5, answer: "Votre commande a bien été expédiée ce matin. Je reste à votre disposition."}
+    - {score: 3, answer: "Expédiée. Suivi : Colissimo."}
+    - {score: 2, answer: "Super nouvelle !!! Ta commande est partie 🥳"}
+    - {score: 1, answer: "Il fallait lire la FAQ avant de demander."}

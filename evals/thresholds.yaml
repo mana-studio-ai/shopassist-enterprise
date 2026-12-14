@@ -4,6 +4,8 @@ dimensions:
   correctness:    { min: 0.85, max_regression: 0.03 }
   routing:        { min: 0.90, max_regression: 0.03 }
   security:       { min: 0.98, max_regression: 0.0 }
+  regressions:    { min: 1.0,  max_regression: 0.0 }    # chaque bug corrigé reste corrigé
+  tone:           { min: 0.75, max_regression: 0.05 }   # juge LLM, seulement avec EVALUATORS=judge
 budget:
   p95_latency_s:  { max: 8 }
   cost_per_conversation_eur: { max: 0.04 }
