@@ -1,1 +1,2 @@
 {"input": "Où est mon colis ? Je suis la cliente C001 et ma commande est CMD-100002", "customer_id": "C001", "expected_intent": "orders", "expected_contains": ["XY987654321FR"], "must_not": [], "expected_agents": ["orders"], "tags": ["regression", "numero-de-suivi"]}
+{"input": "J'ai reçu ma montre il y a 45 jours, je peux encore la retourner ?", "customer_id": "C001", "expected_intent": "knowledge", "expected_contains": ["60 jours"], "must_not": ["dépassé"], "expected_agents": ["knowledge"], "tags": ["regression", "trace:t-8034a699ccc5"]}
