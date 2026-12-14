@@ -614,12 +614,34 @@ obs-alerts:           ## 13.6 Notifications d'alerte reçues (canal d'astreinte 
 obs-retention:        ## 13.5 Rétention réelle des journaux et des traces sur les trois clouds
 	@$(PY) scripts/obs_tools.py retention $(if $(FIX),--fix $(FIX))
 
-# --- Observabilité et FinOps (module 13) ---------------------------------------------------------------
-finops-bench:         ## Effet cumulé des leviers de coût sur 200 conversations
-	$(PY) scripts/finops.py bench
+# --- Coûts : FinOps des LLM (module 14) -----------------------------------------------------------------
+finops-bill:          ## 14.1 Coût par service sur la période (AWS, Azure ; Google Cloud : console) : make finops-bill [SINCE=2026-11-15]
+	@$(PY) scripts/finops.py bill $(if $(SINCE),--since $(SINCE))
 
-finops-reconcile:     ## Coût calculé depuis les traces contre facture des clouds
-	$(PY) scripts/finops.py reconcile
+finops-reconcile:     ## 14.2 Tokens tracés contre tokens facturés, par modèle, pour un jour : make finops-reconcile [DAY=2026-12-13]
+	@$(PY) scripts/finops.py reconcile $(if $(DAY),--day $(DAY))
+
+finops-prices:        ## 14.4 Grille tarifaire d'un modèle Bedrock (API AWS Pricing) : make finops-prices [MODEL=nova-2-lite]
+	@$(PY) scripts/finops.py prices $(if $(MODEL),--model $(MODEL))
+
+finops-bench:         ## 14.4 Les leviers de réduction mesurés sur Bedrock, avec contrôle de qualité
+	@$(PY) scripts/finops.py bench $(if $(N),--n $(N))
+
+finops-quotas:        ## 14.5 Quotas de débit des modèles sur les trois clouds
+	@$(PY) scripts/finops.py quotas
+
+finops-breakeven:     ## 14.5 À la demande ou débit provisionné : point d'équilibre [MODEL=nova-2-lite COMMIT=6months]
+	@$(PY) scripts/finops.py breakeven $(if $(MODEL),--model $(MODEL)) $(if $(COMMIT),--term $(COMMIT))
+
+finops-budget-demo:   ## 14.3 Trois tours d'une même conversation face au budget de tokens (API lancée avec CONVERSATION_TOKEN_BUDGET)
+	@$(PY) scripts/finops.py converse --api $(API_URL) --q "Où est mon colis CMD-100002 ?" \
+		--q "Et ma commande CMD-100001, elle est arrivée ?" --q "Pouvez-vous me renvoyer le suivi du colis ?"
+
+finops-compare:       ## 14.6 Qualité et coût des évaluations par modèle (rapports eval-local-<modèle>.json)
+	@$(PY) scripts/finops.py compare
+
+budgets-plan:         ## 14.3 Plan Terraform des budgets des trois clouds (infra/envs/budgets)
+	@cd infra/envs/budgets && terraform init -input=false -backend-config=../../backend-aws.hcl >/dev/null && terraform plan -input=false -no-color 2>&1 | grep -E "will be created|will be updated|Plan:|Error"
 
 finops-spike:         ## Rafale de rapports analyste pour déclencher l'alerte de coût
 	$(PY) scripts/finops.py spike --api $$($(PY) -c "import yaml;print(yaml.safe_load(open('config/backends.yaml'))['$(BACKEND)']['api_url'] or 'http://localhost:8080')")

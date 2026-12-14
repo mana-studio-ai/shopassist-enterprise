@@ -50,6 +50,7 @@ class State(TypedDict, total=False):
     refund: dict
     answer: str
     memory: list[str]          # préférences et faits connus du client (mémoire AgentCore, module 4.7)
+    tokens_used: int           # tokens consommés par la conversation (budget de tokens, module 14.3)
     # Conversation au format LangChain (module 5.5) : l'instrumentation ADOT la lit en entrée et en sortie du graphe
     # (gen_ai.input.messages / gen_ai.output.messages), ce qu'exigent les évaluateurs d'AgentCore Evaluations.
     messages: Annotated[list, add_messages]
@@ -129,7 +130,30 @@ def route_with_gemini(question: str) -> tuple[Intent | None, str, dict]:
 PROVIDER_NAMES = {"bedrock": "aws.bedrock", "foundry": "azure.ai.inference", "gemini": "gcp.vertex_ai"}
 
 
+BUDGET_MESSAGE = ("Cette conversation a atteint sa limite de traitement automatique. "
+                  "Un conseiller va prendre le relais.")
+
+
+def token_budget() -> int:
+    """Budget de tokens par conversation (module 14.3) : 0 = pas de limite."""
+    return int(os.getenv("CONVERSATION_TOKEN_BUDGET", "0") or 0)
+
+
+def turn_tokens(trace: list[dict]) -> int:
+    """Tokens du tour : routeur et agents appelés (champ tokens des étapes)."""
+    total = 0
+    for step in trace:
+        t = step.get("tokens") or {}
+        total += int(t.get("inputTokens") or 0) + int(t.get("outputTokens") or 0)
+    return total
+
+
 async def route(state: State) -> dict:
+    budget, used = token_budget(), int(state.get("tokens_used") or 0)
+    if budget and used >= budget:
+        # Arrêt avant tout appel de modèle : la conversation a déjà consommé son budget.
+        return {"intent": "blocked", "answer": BUDGET_MESSAGE, "results": [],
+                "trace": [{"step": "budget", "action": "stopped", "tokens_used": used, "budget": budget}]}
     step: dict = {"step": "route"}
     intent: Intent | None = None
     if router := {"bedrock": route_with_bedrock, "foundry": route_with_foundry, "gemini": route_with_gemini}.get(os.getenv("LLM_PROVIDER", "fake")):
@@ -513,6 +537,7 @@ def respond(state: State, config: RunnableConfig = None) -> dict:  # type: ignor
             out["trace"] = trace + [{"step": "memory.store", "detail": "demande enregistrée"}]
     if final := out.get("answer") or state.get("answer"):
         out["messages"] = [AIMessage(content=final)]
+    out["tokens_used"] = int(state.get("tokens_used") or 0) + turn_tokens(out.get("trace", state.get("trace", [])))
     return out
 
 
