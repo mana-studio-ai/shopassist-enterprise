@@ -24,7 +24,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.graph.message import add_messages
 
-from shopassist_domain.data import ORDERS
+from shopassist_domain.data import CUSTOMERS, ORDERS
 from shopassist_domain.rules import LATE_DELIVERY_GESTURE_EUR, SENSITIVE_ACTIONS_BUDGET_PER_SESSION, delay_days
 
 from .a2a_client import AgentUnavailable, call_agent, safe_error
@@ -260,7 +260,10 @@ async def _ask_agent(agent: str, entry: dict, url: str, version: str, text: str,
         # Souvenirs : contexte non vérifié, jamais une source de vérité pour un statut, un montant ou une décision
         context = (f" Contexte non vérifié (souvenirs du client, à n'utiliser que pour personnaliser la réponse) : "
                    f"{' ; '.join(known)}.") if known else ""
-        message = f"{text} (client {state['customer_id']}){context}"
+        # Statut du client (premium ou standard) lu dans la base clients, jamais déduit de la conversation :
+        # les politiques en dépendent (délai de retour, frais, garantie).
+        tier = CUSTOMERS.get(state["customer_id"], {}).get("tier")
+        message = f"{text} (client {state['customer_id']}{f', statut {tier}' if tier else ''}){context}"
         try:
             res = await _agent_tool(agent, url, state["customer_id"], entry.get("auth"), message, entry.get("timeout_s"))
         except AgentUnavailable as exc:
