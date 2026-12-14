@@ -71,7 +71,17 @@ def start(catalog_path: Path, strict: bool = True, ports: dict | None = None) ->
         python = ROOT / folder / ".venv" / "bin" / "python"
         if not python.exists():
             raise SystemExit(f"Environnement manquant pour {folder} : lancez make install")
-        procs.append(subprocess.Popen([str(python), "-m", module], cwd=ROOT / folder, env=env,
+        cmd = [str(python), "-m", module]
+        if os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT"):      # module 13 : lanceur instrumenté (traces, métriques)
+            cmd = [str(python), "-m", "shopassist_domain.otel", module]
+            env.update({"OTEL_SERVICE_NAME": f"shopassist-{name}",
+                        # Agent Framework : spans gen_ai.* (contenu des messages inclus, masqué à l'export)
+                        "ENABLE_INSTRUMENTATION": "true", "ENABLE_SENSITIVE_DATA": "true",
+                        # Strands, ADK : conventions GenAI les plus récentes
+                        "OTEL_SEMCONV_STABILITY_OPT_IN": "gen_ai_latest_experimental",
+                        # spans internes du SDK A2A (files d'événements) : trop de bruit pour l'astreinte
+                        "OTEL_INSTRUMENTATION_A2A_SDK_ENABLED": "false"})
+        procs.append(subprocess.Popen(cmd, cwd=ROOT / folder, env=env,
                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
     for name in COMPONENTS:
         if name != "mcp":

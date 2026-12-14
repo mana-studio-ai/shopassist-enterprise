@@ -25,6 +25,7 @@ from langchain_core.runnables import RunnableConfig
 from langgraph.graph.message import add_messages
 
 from shopassist_domain.data import CUSTOMERS, ORDERS
+from shopassist_domain import telemetry
 from shopassist_domain.rules import LATE_DELIVERY_GESTURE_EUR, SENSITIVE_ACTIONS_BUDGET_PER_SESSION, delay_days
 
 from .a2a_client import AgentUnavailable, call_agent, safe_error
@@ -125,16 +126,31 @@ def route_with_gemini(question: str) -> tuple[Intent | None, str, dict]:
     return (word.group() if word else None), r["model"], r["usage"]   # type: ignore[return-value]
 
 
+PROVIDER_NAMES = {"bedrock": "aws.bedrock", "foundry": "azure.ai.inference", "gemini": "gcp.vertex_ai"}
+
+
 async def route(state: State) -> dict:
     step: dict = {"step": "route"}
     intent: Intent | None = None
     if router := {"bedrock": route_with_bedrock, "foundry": route_with_foundry, "gemini": route_with_gemini}.get(os.getenv("LLM_PROVIDER", "fake")):
-        try:
-            intent, model, usage = await asyncio.to_thread(router, state["question"])
-            step.update(model=model, tokens=usage, cost_eur=cost_eur(model, usage))
-        except Exception as exc:  # modèle indisponible : on garde le service avec les règles
-            log.warning("Routage par le modèle impossible, repli sur les règles : %s", exc)
-            step["fallback_reason"] = safe_error(str(exc))
+        # Span « chat » de la convention GenAI (module 13.2) : modèle, fournisseur, tokens, intention obtenue.
+        with telemetry.tracer().start_as_current_span("chat") as span:
+            try:
+                intent, model, usage = await asyncio.to_thread(router, state["question"])
+                step.update(model=model, tokens=usage, cost_eur=cost_eur(model, usage))
+                provider = PROVIDER_NAMES.get(os.getenv("LLM_PROVIDER", ""), "unknown")
+                span.update_name(f"chat {model}")
+                span.set_attributes({"gen_ai.operation.name": "chat", "gen_ai.provider.name": provider,
+                                     "gen_ai.request.model": model, "shopassist.step": "router",
+                                     "gen_ai.usage.input_tokens": int(usage.get("inputTokens") or 0),
+                                     "gen_ai.usage.output_tokens": int(usage.get("outputTokens") or 0),
+                                     "shopassist.intent": str(intent)})
+                telemetry.record_model_call(model, int(usage.get("inputTokens") or 0), int(usage.get("outputTokens") or 0),
+                                            provider, **{"shopassist.step": "router"})
+            except Exception as exc:  # modèle indisponible : on garde le service avec les règles
+                log.warning("Routage par le modèle impossible, repli sur les règles : %s", exc)
+                step["fallback_reason"] = safe_error(str(exc))
+                span.set_attribute("error.type", type(exc).__name__)
     if intent is None:
         intent = route_by_rules(state["question"])
         step["method"] = "règles"
@@ -255,6 +271,27 @@ async def _ask(agent: str, text: str, state: State) -> dict:
 
 
 async def _ask_agent(agent: str, entry: dict, url: str, version: str, text: str, state: State) -> dict:
+    # Span « invoke_agent » (module 13.2) : l'appel A2A sortant, dont l'instrumentation httpx propage le traceparent.
+    with telemetry.tracer().start_as_current_span(f"invoke_agent {agent}") as span:
+        span.set_attributes({"gen_ai.operation.name": "invoke_agent", "gen_ai.agent.name": agent,
+                             "shopassist.agent.version": version, "server.address": url})
+        result = await _ask_agent_call(agent, entry, url, version, text, state)
+        span.set_attribute("shopassist.agent.ok", bool(result.get("ok")))
+        if tokens := result.get("usage"):
+            span.set_attributes({"gen_ai.usage.input_tokens": int(tokens.get("inputTokens") or 0),
+                                 "gen_ai.usage.output_tokens": int(tokens.get("outputTokens") or 0)})
+        if model := result.get("model"):
+            span.set_attribute("gen_ai.request.model", str(model))
+            telemetry.record_model_call(str(model), int((tokens or {}).get("inputTokens") or 0),
+                                        int((tokens or {}).get("outputTokens") or 0),
+                                        PROVIDER_NAMES.get(os.getenv("LLM_PROVIDER", ""), "unknown"), **{"gen_ai.agent.name": agent})
+        if not result.get("ok"):
+            from opentelemetry.trace import Status, StatusCode
+            span.set_status(Status(StatusCode.ERROR, str(result.get("error", ""))[:200]))
+        return result
+
+
+async def _ask_agent_call(agent: str, entry: dict, url: str, version: str, text: str, state: State) -> dict:
     try:
         known = state.get("memory") or []
         # Souvenirs : contexte non vérifié, jamais une source de vérité pour un statut, un montant ou une décision
