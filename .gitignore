@@ -31,3 +31,4 @@ infra/modules/aws/*/.build/
 
 # Environnements azd (identifiants d'abonnement, sorties) : jamais versionnés
 .azure/
+observability/local/alertes/

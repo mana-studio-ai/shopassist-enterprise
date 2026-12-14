@@ -586,6 +586,34 @@ eval-trajectory:      ## Métriques de trajectoire (agents appelés) sur le jeu 
 eval-native:          ## Résultats des évaluateurs natifs relevés sur Azure (module 6) et GCP (module 9)
 	$(PY) scripts/eval_tools.py native
 
+# --- Observabilité locale (module 13) ---------------------------------------------------------------------
+OBS_COMPOSE = docker compose -f observability/local/docker-compose.yml
+obs-install:          ## 13.2 Ajoute OpenTelemetry (SDK, exportateur OTLP, instrumentations) à chaque composant
+	@for c in $(COMPONENTS); do echo "→ $$c"; uv pip install -q --python $$c/.venv/bin/python -e "core/domain[otel]"; done
+
+obs-up:               ## 13.2 Collecteur OpenTelemetry, Jaeger, Prometheus et Grafana en local
+	@mkdir -p observability/local/alertes && chmod 777 observability/local/alertes
+	$(OBS_COMPOSE) up -d
+	@echo "Jaeger : http://localhost:16686 · Prometheus : http://localhost:9090 · Grafana : http://localhost:3001"
+
+obs-down:             ## Arrête l'observabilité locale
+	$(OBS_COMPOSE) down
+
+obs-dev:              ## 13.2 Pile locale instrumentée (traces et métriques envoyées au collecteur)
+	OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 $(MAKE) dev
+
+obs-trace:            ## 13.2 Dernière trace en arbre (ou TRACE=<trace_id>), attributs gen_ai.* et shopassist.*
+	@$(PY) scripts/obs_tools.py trace $(if $(TRACE),--id $(TRACE)) $(if $(ALL),--all)
+
+obs-spike:            ## 13.6 Rafale de questions : fait monter le coût (alerte de coût)
+	@$(PY) scripts/obs_tools.py spike --n $(or $(N),30)
+
+obs-alerts:           ## 13.6 Notifications d'alerte reçues (canal d'astreinte de la démo)
+	@$(PY) scripts/obs_tools.py alerts
+
+obs-retention:        ## 13.5 Rétention réelle des journaux et des traces sur les trois clouds
+	@$(PY) scripts/obs_tools.py retention $(if $(FIX),--fix $(FIX))
+
 # --- Observabilité et FinOps (module 13) ---------------------------------------------------------------
 finops-bench:         ## Effet cumulé des leviers de coût sur 200 conversations
 	$(PY) scripts/finops.py bench

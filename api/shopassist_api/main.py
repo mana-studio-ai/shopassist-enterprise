@@ -26,6 +26,8 @@ from langgraph.types import Command
 from pydantic import BaseModel
 from sse_starlette.sse import EventSourceResponse
 
+from shopassist_domain import telemetry
+from shopassist_domain.data import CUSTOMERS
 from shopassist_orchestrator import graph as orchestrator
 from shopassist_orchestrator import pricing
 
@@ -34,7 +36,11 @@ REPORTS = Path(os.getenv("REPORTS_DIR", ROOT / "evals" / "reports"))
 CLOUD = os.getenv("CLOUD", "local")
 AI_NOTICE = "Vous échangez avec un assistant IA. Un conseiller peut reprendre la conversation à tout moment."
 
+telemetry.setup("shopassist-api")           # module 13 : actif si OTEL_EXPORTER_OTLP_ENDPOINT est défini
 app = FastAPI(title="ShopAssist Enterprise API", version="1.0.0")
+if telemetry.enabled():
+    from opentelemetry.instrumentation.asgi import OpenTelemetryMiddleware
+    app.add_middleware(OpenTelemetryMiddleware)
 app.add_middleware(CORSMiddleware, allow_origins=os.getenv("CORS_ORIGINS", "*").split(","),
                    allow_methods=["*"], allow_headers=["*"])
 
@@ -165,8 +171,24 @@ orchestrator.load_catalog = _patched_catalog
 
 async def run_turn(customer_id: str, message: str, thread_id: str, token: str | None = None) -> dict:
     started = time.perf_counter()
-    out = await GRAPH.ainvoke({"customer_id": customer_id, "question": message}, _cfg(thread_id, token))
-    return _finish(out, thread_id, customer_id, started)
+    # Span racine du tour (module 13.2) : conversation, client, fonctionnalité, coût, résultat. Le contenu des
+    # messages est masqué à l'export (telemetry), jamais en clair dans l'outil d'observabilité.
+    with telemetry.tracer().start_as_current_span("invoke_agent shopassist") as span:
+        span.set_attributes({"gen_ai.operation.name": "invoke_agent", "gen_ai.agent.name": "shopassist",
+                             "gen_ai.conversation.id": thread_id, "shopassist.cloud": CLOUD,
+                             "shopassist.customer_tier": CUSTOMERS.get(customer_id, {}).get("tier", "inconnu"),
+                             "gen_ai.input.messages": message})
+        out = await GRAPH.ainvoke({"customer_id": customer_id, "question": message}, _cfg(thread_id, token))
+        result = _finish(out, thread_id, customer_id, started)
+        outcome = ("validation" if result["pending_approval"] else
+                   "dégradé" if any(s.get("step") == "degraded" for s in result["trace"]) else
+                   "bloqué" if result["intent"] == "blocked" else "répondu")
+        span.set_attributes({"shopassist.feature": str(result["intent"]), "shopassist.outcome": outcome,
+                             "shopassist.cost_eur": float(result["cost_eur"] or 0), "gen_ai.output.messages": result["answer"]})
+        telemetry.record_turn(result["intent"], outcome, result["cost_eur"], **{"shopassist.cloud": CLOUD})
+        if telemetry.enabled():                  # identifiant de la trace, pour passer d'une plainte à sa trace (13.1)
+            result["trace_id"] = format(span.get_span_context().trace_id, "032x")
+        return result
 
 
 def turn_cost(trace: list[dict]) -> float | None:

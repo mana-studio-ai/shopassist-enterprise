@@ -1,0 +1,32 @@
+receivers:
+  otlp:
+    protocols:
+      http: { endpoint: 0.0.0.0:4318 }
+connectors:
+  # Métriques RED (requêtes, erreurs, durée) calculées depuis les spans, par composant, agent et modèle
+  spanmetrics:
+    histogram: { explicit: { buckets: [100ms, 250ms, 500ms, 1s, 2s, 3s, 4s, 5s, 6s, 8s, 10s, 12s, 16s, 32s] } }
+    dimensions:
+      - name: gen_ai.operation.name
+      - name: gen_ai.agent.name
+      - name: gen_ai.request.model
+processors:
+  batch: {}
+exporters:
+  otlp/jaeger:
+    endpoint: jaeger:4317
+    tls: { insecure: true }
+  prometheus:
+    endpoint: 0.0.0.0:8889
+    add_metric_suffixes: false
+    resource_to_telemetry_conversion: { enabled: true }   # service.name, cloud.provider -> étiquettes
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [otlp/jaeger, spanmetrics]
+    metrics:
+      receivers: [otlp, spanmetrics]
+      processors: [batch]
+      exporters: [prometheus]
