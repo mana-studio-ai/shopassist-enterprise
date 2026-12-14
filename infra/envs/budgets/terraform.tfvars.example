@@ -1,0 +1,4 @@
+gcp_project         = "shopassist-dev-<suffixe>"
+gcp_billing_account = "XXXXXX-XXXXXX-XXXXXX"
+alert_emails        = ["equipe@example.com"]
+monthly_eur         = 30

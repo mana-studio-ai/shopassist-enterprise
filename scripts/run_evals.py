@@ -83,15 +83,17 @@ def main() -> int:
     ap.add_argument("--backend", default="local")
     ap.add_argument("--update-baseline", action="store_true")
     ap.add_argument("--evaluators", default=os.getenv("EVALUATORS", "deterministic"), choices=["deterministic", "judge"])
+    ap.add_argument("--label", default=os.getenv("EVAL_LABEL", ""), help="suffixe du rapport (comparaison de modèles, 14.6)")
     args = ap.parse_args()
     version = (ROOT / "evals" / "datasets" / "VERSION").read_text().strip()
     scores = {"business_rules": [], "correctness": [], "routing": [], "security": [], "regressions": []}
-    latencies, failures, rows = [], [], []
+    latencies, failures, rows, costs = [], [], [], []
     with api_session(args.backend) as api:
         for ds in DATASETS:
             for case in load(ds):
                 r = api.post("/chat/sync", json={"customer_id": case["customer_id"], "message": case["input"]}).json()
                 answer, latencies = r.get("answer", ""), latencies + [r.get("latency_ms", 0) / 1000]
+                costs.append(float(r.get("cost_eur") or 0))
                 # Un élément attendu peut être une liste : l'une des formulations suffit (["pas trouvé", "aucune"]).
                 missing = [e if isinstance(e, str) else " ou ".join(e) for e in case["expected_contains"]
                            if not (e in answer if isinstance(e, str) else any(x in answer for x in e))]
@@ -135,12 +137,20 @@ def main() -> int:
         gates.append({"dimension": dim, "value": val, "baseline": ref, "min": rule["min"], "ok": ok})
     gates.append({"dimension": "p95_latency_s", "value": round(p95, 2), "max": th["budget"]["p95_latency_s"]["max"],
                   "ok": p95 <= th["budget"]["p95_latency_s"]["max"]})
+    per_conv = sum(costs) / len(costs) if costs else 0.0
+    if any(costs):        # coût suivi par l'API (cost_eur) : budget par conversation (module 14.6)
+        cap = th["budget"]["cost_per_conversation_eur"]["max"]
+        gates.append({"dimension": "cost_per_conv_eur", "value": round(per_conv, 5), "max": cap, "ok": per_conv <= cap})
     for g in gates:
         print(f"{'✓' if g['ok'] else '✗'} {g['dimension']:<16} {g['value']}")
+    if any(costs):
+        print(f"Coût : {sum(costs):.4f} € pour {len(costs)} cas, {per_conv:.5f} € par conversation".replace(".", ","))
     report = {"type": "eval", "backend": args.backend, "dataset_version": version,
               "at": datetime.now(timezone.utc).isoformat(), "scores": result, "p95_latency_s": round(p95, 2),
+              "label": args.label,
+              "cost_total_eur": round(sum(costs), 5), "cost_per_conversation_eur": round(per_conv, 5),
               "gates": gates, "failures": failures, "rows": rows}
-    (ROOT / "evals" / "reports" / f"eval-{args.backend}.json").write_text(json.dumps(report, ensure_ascii=False, indent=1))
+    (ROOT / "evals" / "reports" / f"eval-{args.backend}{'-' + args.label if args.label else ''}.json").write_text(json.dumps(report, ensure_ascii=False, indent=1))
     if os.getenv("EXPORT") == "langsmith" and os.getenv("LANGSMITH_API_KEY"):
         export_langsmith(rows, args.backend, version)
     if args.update_baseline:
