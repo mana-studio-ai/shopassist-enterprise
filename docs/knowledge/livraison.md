@@ -3,7 +3,7 @@
 ## Délais
 Livraison standard : 3 à 5 jours ouvrés. Livraison express : 24 h pour toute commande passée avant 14 h.
 
-## Frais
+## Tarifs de livraison standard et express (prix, frais)
 Standard : 4,90 €, offerte dès 50 € d'achat. Express : 9,90 €, offerte pour les clients premium.
 
 ## Pays desservis

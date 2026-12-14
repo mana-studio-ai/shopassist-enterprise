@@ -566,10 +566,25 @@ redteam-report:       ## 11.9 Résumé d'une campagne promptfoo : make redteam-r
 
 # --- Évaluation (module 12) ----------------------------------------------------------------------------
 eval-add-from-trace:  ## Ajoute une session mal notée au jeu de régression : make eval-add-from-trace TRACE=<thread_id>
-	$(PY) scripts/eval_tools.py add-from-trace --trace $(TRACE) $(if $(INPUT),--input "$(INPUT)") $(if $(EXPECT),--expect $(EXPECT))
+	$(PY) scripts/eval_tools.py add-from-trace --trace $(TRACE) $(if $(INPUT),--input "$(INPUT)") $(if $(EXPECT),--expect "$(EXPECT)") $(if $(MUST_NOT),--must-not "$(MUST_NOT)")
 
-eval-calibrate:       ## Accord entre le juge et les annotations humaines
-	$(PY) scripts/eval_tools.py calibrate
+eval-calibrate:       ## Accord juge LLM / annotations humaines : make eval-calibrate RUBRIC=v2 [CRITERIA=tone]
+	$(PY) scripts/eval_tools.py calibrate --rubric $(or $(RUBRIC),v1) $(if $(CRITERIA),--criteria $(CRITERIA))
+
+eval-replay:          ## Rejoue la même question N fois : make eval-replay Q="..." [N=5]
+	$(PY) scripts/eval_tools.py replay --question "$(Q)" --n $(or $(N),5)
+
+eval-coverage:        ## Couverture des jeux de données par intention et par risque
+	$(PY) scripts/eval_tools.py coverage
+
+eval-show:            ## Détail du n-ième cas en échec du dernier rapport : make eval-show [N=1] [BACKEND=local]
+	$(PY) scripts/eval_tools.py show --backend $(or $(BACKEND),local) --n $(or $(N),1)
+
+eval-trajectory:      ## Métriques de trajectoire (agents appelés) sur le jeu de référence
+	$(PY) scripts/eval_tools.py trajectory
+
+eval-native:          ## Résultats des évaluateurs natifs relevés sur Azure (module 6) et GCP (module 9)
+	$(PY) scripts/eval_tools.py native
 
 # --- Observabilité et FinOps (module 13) ---------------------------------------------------------------
 finops-bench:         ## Effet cumulé des leviers de coût sur 200 conversations
