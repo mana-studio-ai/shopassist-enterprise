@@ -392,6 +392,27 @@ async def drill(type: str = "data-leak", active: bool = True):
     return {"drill": type, "active": active}
 
 
+@app.post("/admin/chaos")
+async def chaos(target: str, kind: str = "error", delay: float = 0.0, active: bool = True):
+    """Expérience de chaos (module 16.5) : agent lent, en panne ou qui répond n'importe quoi ; modèle du routeur
+    indisponible (target=router). Réservé à l'administration, comme le bouton d'arrêt et les exercices d'incident."""
+    from shopassist_orchestrator import resilience
+    try:
+        return {"chaos": resilience.set_chaos(target, kind, delay, active)}
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+
+@app.get("/admin/chaos")
+async def chaos_status():
+    from shopassist_orchestrator import resilience
+    return {"chaos": resilience.CHAOS, "settings": resilience.settings(),
+            "read_only_agents": sorted(resilience.READ_ONLY_AGENTS),
+            "router_fallback": os.getenv("BEDROCK_MODEL_FALLBACK"),
+            "circuit": {"failures": orchestrator.BREAKER.failures, "cooldown_s": orchestrator.BREAKER.cooldown_s,
+                        "state": {a: orchestrator.BREAKER.status(a) for a in orchestrator.load_catalog()}}}
+
+
 @app.get("/admin/sessions")
 async def sessions(start: float = 0, end: float | None = None, contains: str = "", thread: str = ""):
     """Sessions concernées par un incident sur une fenêtre de temps (module 15.3), ou une session précise (module 12)."""
