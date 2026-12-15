@@ -160,6 +160,31 @@ def rollback(a):
     print(f"{a.agent} : 100 % → {entry.get('version', 'stable')}" + (f" (canary {old['version']} retiré)" if old else ""))
 
 
+# --- Environnements (module 15) ------------------------------------------------------------------------
+def stages(_a):
+    """Étiquette d'image et version des runtimes AgentCore de la préproduction (staging) et de la production (dev)."""
+    import boto3
+    ctl = boto3.client("bedrock-agentcore-control", region_name=os.getenv("AWS_REGION", "eu-central-1"))
+    rows, token = {}, None
+    while True:
+        page = ctl.list_agent_runtimes(**({"nextToken": token} if token else {}))
+        for rt in page.get("agentRuntimes", []):
+            name = rt["agentRuntimeName"]
+            for stage, prefix in (("préproduction", "shopassist_staging_"), ("production", "shopassist_dev_")):
+                if name.startswith(prefix):
+                    d = ctl.get_agent_runtime(agentRuntimeId=rt["agentRuntimeId"])
+                    uri = d["agentRuntimeArtifact"]["containerConfiguration"]["containerUri"]
+                    rows.setdefault(stage, []).append((name[len(prefix):], uri.rsplit(":", 1)[-1], d.get("agentRuntimeVersion", "?")))
+        token = page.get("nextToken")
+        if not token:
+            break
+    for stage in ("préproduction", "production"):
+        agents = sorted(rows.get(stage, []))
+        tags = sorted({t for _, t, _ in agents})
+        print(f"{stage:<14} {len(agents)} runtimes · image {', '.join(tags) or 'aucune'} · versions "
+              + " ".join(f"{n}={v}" for n, _, v in agents))
+
+
 # --- Multi-cloud (module 10) -----------------------------------------------------------------------
 def mc_whoami(_a):
     """Demande à l'orchestrateur AWS ses identités chez AWS, Azure et Google (requête __whoami__, ALLOW_WHOAMI=true).
@@ -484,6 +509,7 @@ if __name__ == "__main__":
     cmd("canary", canary, ("--agent", {"required": True}), ("--cloud", {"required": True}), ("--version", {"required": True}),
         ("--percent", {"type": int, "default": 10}), ("--url", {}))
     cmd("rollback", rollback, ("--agent", {"required": True}), ("--cloud", {"required": True}))
+    cmd("stages", stages)
     cmd("mc-whoami", mc_whoami)
     cmd("mc-adopt", mc_adopt)
     cmd("mc-ask", mc_ask, ("message", {}), ("--user", {"default": "sarah"}), ("--thread", {"default": ""}),

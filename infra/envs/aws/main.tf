@@ -22,6 +22,9 @@ locals {
     api          = "api/Dockerfile"
   }
   runtimes = { for c, _ in local.components : c => "${module.images.registry}/${var.project}-${c}:${var.image_tag}" if c != "api" }
+  # Module 15 : la préproduction reçoit une image avant la production ; la promotion déploie la même étiquette
+  staging_tag      = coalesce(var.image_tag_staging, var.image_tag)
+  staging_runtimes = { for c, _ in local.components : c => "${module.images.registry}/${var.project}-${c}:${local.staging_tag}" if c != "api" }
 }
 
 module "kms" {
@@ -98,6 +101,55 @@ module "agentcore" {
   subnet_ids           = var.private_network ? module.network[0].private_subnet_ids : []
   security_group_ids   = var.private_network ? [module.network[0].security_group_id] : []
   orchestrator_extra_env = var.orchestrator_extra_env
+}
+
+# --- Préproduction (module 15) : mêmes modules, mêmes fondations (réseau, identité, clés, base de connaissances),
+# runtimes et API séparés. En entreprise, c'est un autre compte AWS avec le même code Terraform.
+module "agentcore_staging" {
+  source               = "../../modules/aws/agentcore"
+  count                = var.staging ? 1 : 0
+  project              = var.project
+  environment          = "staging"
+  images               = local.staging_runtimes
+  repository_arns      = module.images.repository_arns
+  kms_key_arn          = module.kms.key_arn
+  model_main           = var.model_main
+  model_small          = var.model_small
+  guardrail_id         = module.guardrail.guardrail_id
+  guardrail_arn        = module.guardrail.guardrail_arn
+  guardrail_version    = module.guardrail.guardrail_version
+  knowledge_base_id    = module.knowledge_base.knowledge_base_id
+  knowledge_base_arn   = module.knowledge_base.knowledge_base_arn
+  discovery_url        = module.identity.discovery_url
+  console_client_id    = module.identity.console_client_id
+  agents_client_id     = module.identity.agents_client_id
+  agents_secret_arn    = module.identity.agents_secret_arn
+  agents_secret_name   = module.identity.agents_secret_name
+  carrier_url          = module.carrier.url
+  carrier_api_key      = module.carrier.api_key
+  carrier_openapi_path = "${path.root}/../../../mcp-servers/carrier/openapi.yaml"
+  cedar_dir            = "${path.root}/../../../agentcore/policies/cedar"
+  policy_mode          = var.policy_mode
+  evaluation_sampling  = var.evaluation_sampling
+  private_network      = var.private_network
+  subnet_ids           = var.private_network ? module.network[0].private_subnet_ids : []
+  security_group_ids   = var.private_network ? [module.network[0].security_group_id] : []
+}
+
+module "api_staging" {
+  source           = "../../modules/aws/api_ecs_express"
+  count            = var.staging ? 1 : 0
+  name             = "${local.name}-staging"
+  image            = "${module.images.registry}/${var.project}-api:${local.staging_tag}"
+  orchestrator_arn = module.agentcore_staging[0].orchestrator_arn
+  environment = {
+    CLOUD             = "aws"
+    AWS_REGION        = var.region
+    ORCHESTRATOR_URL  = "agentcore://orchestrator"
+    AGENTCORE_TARGET  = "staging"
+    ORCHESTRATOR_AUTH = "jwt"
+    CORS_ORIGINS      = module.console.console_url
+  }
 }
 
 module "console" {

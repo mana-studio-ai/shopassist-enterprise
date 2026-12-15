@@ -13,8 +13,18 @@ variable "region" {
 }
 variable "image_tag" {
   type        = string
-  description = "Étiquette des images (commit) : écrite dans images.auto.tfvars par make aws-tf-images"
+  description = "Étiquette des images (commit) de la production : écrite dans images.auto.tfvars par make aws-tf-images"
   default     = "latest"
+}
+variable "staging" {
+  type        = bool
+  description = "Module 15 : préproduction à côté de la production (runtimes shopassist_staging_* et API dédiée)"
+  default     = false
+}
+variable "image_tag_staging" {
+  type        = string
+  description = "Étiquette des images de la préproduction (pipeline app, job deploy-staging) ; vide = image_tag"
+  default     = ""
 }
 variable "model_main" {
   type        = string

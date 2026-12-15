@@ -1,18 +1,35 @@
 name: whoami
-on: workflow_dispatch
+# Module 15.1 : un job qui se connecte aux trois clouds sans aucun secret (jeton OIDC de GitHub).
+# « sans_environnement » rejoue le même job hors de l'environnement production : les clouds doivent refuser.
+on:
+  workflow_dispatch:
+    inputs:
+      sans_environnement:
+        description: "Tester le refus : job sans environnement GitHub"
+        type: boolean
+        default: false
 permissions: { id-token: write, contents: read }
 jobs:
   whoami:
+    if: ${{ !inputs.sans_environnement }}
     runs-on: ubuntu-latest
     environment: production
     steps:
       - uses: aws-actions/configure-aws-credentials@v6
         with: { role-to-assume: "${{ vars.AWS_ROLE_ARN }}", aws-region: eu-central-1 }
-      - run: aws sts get-caller-identity
+      - run: aws sts get-caller-identity --query Arn --output text | sed 's/[0-9]\{12\}/<compte>/'
       - uses: azure/login@v3
         with: { client-id: "${{ vars.AZURE_CLIENT_ID }}", tenant-id: "${{ vars.AZURE_TENANT_ID }}", subscription-id: "${{ vars.AZURE_SUBSCRIPTION_ID }}" }
-      - run: az account show --query name
+      - run: az account show --query "{abonnement:name, type:user.type}" -o tsv
       - uses: google-github-actions/auth@v3
         with: { workload_identity_provider: "${{ vars.GCP_WIF_PROVIDER }}", service_account: "${{ vars.GCP_SERVICE_ACCOUNT }}" }
       - uses: google-github-actions/setup-gcloud@v3
-      - run: gcloud auth list
+      - run: gcloud auth list --filter=status:ACTIVE --format="value(account)"
+
+  sans-environnement:
+    if: ${{ inputs.sans_environnement }}
+    runs-on: ubuntu-latest           # pas d'environnement : le sujet du jeton est repo:…:ref:refs/heads/<branche>
+    steps:
+      - uses: aws-actions/configure-aws-credentials@v6
+        with: { role-to-assume: "${{ vars.AWS_ROLE_ARN }}", aws-region: eu-central-1 }
+      - run: aws sts get-caller-identity
