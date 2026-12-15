@@ -702,7 +702,7 @@ ifeq ($(STAGE),staging)
 	$(AWS_TF) terraform apply -auto-approve -input=false -no-color -var staging=true -var image_tag_staging=$(SHORT_TAG) \
 	  -target=module.agentcore_staging -target=module.api_staging
 else
-	$(AWS_TF) terraform apply -auto-approve -input=false -no-color -var staging=true -var image_tag=$(SHORT_TAG) \
+	$(AWS_TF) terraform apply -auto-approve -input=false -no-color -var staging=true -var image_tag=$(SHORT_TAG) -var image_tag_staging=$(SHORT_TAG) \
 	  -target=module.agentcore -target=module.api
 endif
 	@$(PY) scripts/ops.py stages
