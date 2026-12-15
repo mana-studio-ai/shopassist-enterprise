@@ -46,10 +46,11 @@ module "network" {
 }
 
 module "guardrail" {
-  source      = "../../modules/aws/guardrail"
-  name        = "${local.name}-guardrail"
-  pii_action  = var.pii_action
-  kms_key_arn = module.kms.key_arn
+  source                 = "../../modules/aws/guardrail"
+  name                   = "${local.name}-guardrail"
+  prompt_attack_strength = "MEDIUM" # moins de faux positifs signalés par le support
+  pii_action             = var.pii_action
+  kms_key_arn            = module.kms.key_arn
 }
 
 module "knowledge_base" {
