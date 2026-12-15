@@ -50,7 +50,7 @@ variable "policy_mode" {
 }
 variable "evaluation_sampling" {
   type        = number
-  default     = 20
+  default     = 10
   description = "Pourcentage des sessions de l'orchestrateur évaluées en ligne (module 5.5)"
 }
 variable "private_network" {
