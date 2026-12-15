@@ -653,8 +653,8 @@ load-test:            ## Test de charge k6 : make load-test API_URL=... [VUS=20]
 # Canary (module 15.5) : l'API de production envoie PERCENT % des conversations aux runtimes de la préproduction.
 # Les étiquettes déployées sont relues sur AgentCore : make canary ne redéploie jamais un runtime.
 CANARY_TF = $(AWS_TF) terraform apply -auto-approve -input=false -no-color -var staging=true \
-  -var image_tag=$$($(PY) scripts/ops.py stages --tag production) -var image_tag_staging=$$($(PY) scripts/ops.py stages --tag staging) \
-  -target=module.api
+  -var image_tag=$$(cd ../../.. && $(PY) scripts/ops.py stages --tag production) \
+  -var image_tag_staging=$$(cd ../../.. && $(PY) scripts/ops.py stages --tag staging) -target=module.api
 canary:               ## make canary PERCENT=10 (AWS : nouvelle version en préproduction, part du trafic de production)
 	@$(CANARY_TF) -var canary_percent=$(PERCENT) | grep -E "^Apply complete|Error|Modifications complete"
 	@echo "Canary : $(PERCENT) % des conversations de production → version de la préproduction"
@@ -666,6 +666,13 @@ rollback:             ## make rollback : 100 % du trafic de production sur la ve
 
 canary-report:        ## make canary-report N=40 : conversations de production réparties par version (succès, latence, coût)
 	@cd scripts && ../$(PY) canary_report.py --n $${N:-40}
+
+drift:                ## 15.3 Dérive : plan en lecture, code 2 si l'infrastructure ne correspond plus au code
+	@$(AWS_TF) out=$$(mktemp) && { terraform plan -lock=false -detailed-exitcode -input=false -no-color -var staging=true \
+	  -var image_tag=$$(cd ../../.. && $(PY) scripts/ops.py stages --tag production) \
+	  -var image_tag_staging=$$(cd ../../.. && $(PY) scripts/ops.py stages --tag staging) > $$out; code=$$?; } ; \
+	grep -E '^  # .* (will|must) be|^\s+[~+-] [a-z_]+ += .* -> |^Plan:|No changes' $$out | sed 's/^  # //'; rm -f $$out; \
+	if [ $$code = 2 ]; then echo "Dérive détectée (code 2)"; fi; exit $$code
 
 chaos-model:          ## Panne du modèle principal : make chaos-model CLOUD=azure MODEL=chat-main-eu
 	$(OPS) chaos-model --cloud $(CLOUD) --model $(MODEL)
