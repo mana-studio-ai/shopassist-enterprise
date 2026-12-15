@@ -15,9 +15,21 @@ jobs:
   eval:
     needs: lint-test
     runs-on: ubuntu-latest
+    # Module 15 : l'évaluation tourne sur les vrais modèles (Bedrock), avec le rôle OIDC de la préproduction.
+    # Sans clouds configurés (CLOUD_READY absent), elle retombe sur les modèles factices.
+    environment: ${{ vars.CLOUD_READY == 'true' && 'staging' || '' }}
+    env:
+      LLM_PROVIDER: ${{ vars.CLOUD_READY == 'true' && 'bedrock' || 'fake' }}
+      AWS_REGION: eu-central-1
+      BEDROCK_MODEL_MAIN: ${{ vars.MODEL_MAIN_AWS }}
+      BEDROCK_MODEL_SMALL: ${{ vars.MODEL_SMALL_AWS }}
+      EVAL_LABEL: ${{ github.event_name == 'pull_request' && format('pr{0}', github.event.number) || 'main' }}
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.3.3
+      - uses: aws-actions/configure-aws-credentials@v6
+        if: vars.CLOUD_READY == 'true'
+        with: { role-to-assume: "${{ vars.AWS_ROLE_ARN }}", aws-region: eu-central-1 }
       - run: make install && make eval BACKEND=local
       - run: api/.venv/bin/python scripts/report_md.py evals/reports > eval-report.md
         if: always()
