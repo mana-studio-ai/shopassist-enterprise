@@ -46,7 +46,7 @@ jobs:
         run: |
           echo '${{ vars[format('BACKEND_HCL_{0}', matrix.env)] }}' > backend.hcl
           terraform init -backend-config=backend.hcl -input=false
-          terraform plan -lock=false -out plan.tfplan -input=false -no-color -var image_tag="$(cd ../../.. && api/.venv/bin/python scripts/ops.py stages --tag production)" -var image_tag_staging="$(cd ../../.. && api/.venv/bin/python scripts/ops.py stages --tag staging)"
+          terraform plan -lock=false -out plan.tfplan -input=false -no-color $(cd ../../.. && api/.venv/bin/python scripts/ops.py stages --tfvars)
           terraform show -json plan.tfplan > plan.json
           terraform show -no-color plan.tfplan | grep -E '^  # .* (will|must) be|^Plan:|No changes' | sed 's/^  # //' > summary.txt || true
       - uses: actions/upload-artifact@v7

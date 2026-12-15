@@ -39,8 +39,7 @@ jobs:
           echo '${{ vars[format('BACKEND_HCL_{0}', matrix.env)] }}' > backend.hcl
           terraform init -backend-config=backend.hcl -input=false >/dev/null
           terraform plan -out main.tfplan -input=false -no-color \
-            -var image_tag="$(cd ../../.. && api/.venv/bin/python scripts/ops.py stages --tag production)" \
-            -var image_tag_staging="$(cd ../../.. && api/.venv/bin/python scripts/ops.py stages --tag staging)" >/dev/null
+            $(cd ../../.. && api/.venv/bin/python scripts/ops.py stages --tfvars) >/dev/null
           terraform show -json main.tfplan > main.json
           set +e; python3 ../../../scripts/ci/compare_plans.py "$GITHUB_WORKSPACE/plan/plan.json" main.json; code=$?; set -e
           [ "$code" = 3 ] && exit 0
