@@ -135,6 +135,8 @@ jobs:
           api/.venv/bin/python scripts/aws/manual5.py tf-env
           echo "API_URL=$(terraform -chdir=infra/envs/aws output -raw api_url_staging)" >> "$GITHUB_ENV"
         env: { BACKEND_HCL: "${{ vars.BACKEND_HCL_AWS }}" }
+      - name: Préchauffage (runtimes neufs, démarrage à froid)
+        run: cd scripts && API_TIMEOUT=180 ../api/.venv/bin/python scenarios.py --backend ${{ matrix.cloud }} --warmup
       - run: make scenarios BACKEND=${{ matrix.cloud }}
       - uses: actions/upload-artifact@v7
         with: { name: "scenarios-${{ matrix.cloud }}", path: "evals/reports/scenarios-${{ matrix.cloud }}.json" }
