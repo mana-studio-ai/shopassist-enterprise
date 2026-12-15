@@ -13,6 +13,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import time
@@ -51,6 +52,18 @@ class _Interrupt:
         self.value = value
 
 
+def canary_target(thread_id: str) -> str | None:
+    """Canary (module 15.5) : CANARY_PERCENT % des conversations vont aux runtimes de CANARY_TARGET (nouvelle version).
+
+    Le tirage dépend du fil (thread_id) : une conversation reste sur la même version, reprise après approbation comprise.
+    """
+    percent, target = float(os.getenv("CANARY_PERCENT") or 0), os.getenv("CANARY_TARGET")
+    if not target or percent <= 0:
+        return None
+    draw = int(hashlib.sha256(thread_id.encode()).hexdigest()[:8], 16) % 100
+    return target if draw < percent else None
+
+
 class RemoteOrchestrator:
     """Orchestrateur déployé (AgentCore Runtime, hosted agent Foundry, Agent Runtime) : même interface que le graphe.
 
@@ -70,7 +83,8 @@ class RemoteOrchestrator:
     def _endpoint(self, thread_id: str, bearer: str | None = None) -> tuple[str, dict, object]:
         from shopassist_domain import agentcore
         if agentcore.is_agentcore_url(self.url):
-            url = agentcore.resolve(self.url, mcp=True) if self.url.startswith(agentcore.SCHEME) else self.url
+            target = canary_target(thread_id)
+            url = agentcore.resolve(self.url, mcp=True, target=target) if self.url.startswith(agentcore.SCHEME) else self.url
             # Une session AgentCore par conversation : la reprise après approbation retrouve la même microVM.
             headers = {agentcore.SESSION_HEADER: agentcore.session_id(thread_id)}
             if self.jwt:
@@ -101,11 +115,12 @@ class RemoteOrchestrator:
         if DISABLED:                          # bouton d'arrêt (11.8) : appliqué par l'orchestrateur déployé
             body["disabled_agents"] = sorted(DISABLED)
         url, headers, auth = self._endpoint(body["thread_id"], cfg["configurable"].get("bearer"))
+        release = "canary" if canary_target(body["thread_id"]) else "stable"
         opts = {k: v for k, v in (("auth", auth), ("transport", self.transport)) if v}
         async with httpx.AsyncClient(timeout=180, **opts) as c:
             r = (await c.post(url, json=body, headers=headers)).raise_for_status().json()
         out = {"intent": r.get("intent"), "answer": r.get("answer") or "", "trace": r.get("trace", []),
-               "question": "" if isinstance(payload, Command) else payload["question"]}
+               "question": "" if isinstance(payload, Command) else payload["question"], "release": release}
         if r.get("pending_approval"):
             out["__interrupt__"] = [_Interrupt(r["pending_approval"])]
         return out
@@ -201,7 +216,7 @@ def turn_cost(trace: list[dict]) -> float | None:
 
 
 def _finish(out: dict, thread_id: str, customer_id: str, started: float, resumed: bool = False) -> dict:
-    result = {"thread_id": thread_id, "intent": out.get("intent"), "trace": out.get("trace", []),
+    result = {"thread_id": thread_id, "intent": out.get("intent"), "trace": out.get("trace", []), "release": out.get("release", "stable"),
               "latency_ms": round((time.perf_counter() - started) * 1000), "cloud": CLOUD,
               # Reprise après validation humaine : aucun appel de modèle (la trace reprend les étapes du tour initial).
               "cost_eur": (0.0 if pricing.tracking() else None) if resumed else turn_cost(out.get("trace", []))}

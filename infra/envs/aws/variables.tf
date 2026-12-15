@@ -21,6 +21,11 @@ variable "staging" {
   description = "Module 15 : préproduction à côté de la production (runtimes shopassist_staging_* et API dédiée)"
   default     = false
 }
+variable "canary_percent" {
+  type        = number
+  description = "Module 15.5 : part des conversations de production envoyée à la nouvelle version (0 = pas de canary)"
+  default     = 0
+}
 variable "image_tag_staging" {
   type        = string
   description = "Étiquette des images de la préproduction (pipeline app, job deploy-staging) ; vide = image_tag"
