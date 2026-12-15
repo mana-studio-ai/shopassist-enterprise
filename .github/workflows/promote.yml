@@ -1,0 +1,38 @@
+name: promote
+# Module 15.6 : promotion vers la production de la version validée en préproduction (même image, aucune reconstruction).
+# Le geste humain : une personne qui a les droits d'écriture lance ce workflow après avoir lu les rapports de la
+# préproduction. L'environnement production n'accepte que la branche main. Sur un dépôt public ou un plan payant,
+# ajoute des « Required reviewers » à l'environnement : le job attendra en plus leur approbation.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Étiquette à promouvoir (vide = celle de la préproduction)"
+        required: false
+        default: ""
+permissions: { id-token: write, contents: read }
+jobs:
+  promote:
+    runs-on: ubuntu-latest
+    environment: production
+    strategy: { matrix: { cloud: "${{ fromJSON(vars.DEPLOY_CLOUDS || '[\"aws\", \"azure\", \"gcp\"]') }}" } }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.3.3
+      - uses: hashicorp/setup-terraform@v4
+        with: { terraform_version: 1.17.2, terraform_wrapper: false }
+      - uses: aws-actions/configure-aws-credentials@v6
+        if: matrix.cloud == 'aws'
+        with: { role-to-assume: "${{ vars.AWS_ROLE_ARN }}", aws-region: eu-central-1 }
+      - if: matrix.cloud == 'aws'
+        run: scripts/ci/aws_prepare.sh
+        env: { BACKEND_HCL: "${{ vars.BACKEND_HCL_AWS }}" }
+      - name: Avant la promotion
+        run: api/.venv/bin/python scripts/ops.py stages
+      - name: Promotion (même image que la préproduction)
+        run: |
+          TAG="${{ inputs.tag }}"
+          [ -n "$TAG" ] || TAG=$(api/.venv/bin/python scripts/ops.py stages --tag staging)
+          echo "Promotion de l'étiquette $TAG"
+          make deploy-${{ matrix.cloud }} TAG=$TAG STAGE=production
+        env: { TF_VAR_model_small: "${{ vars.MODEL_SMALL_AWS }}" }
