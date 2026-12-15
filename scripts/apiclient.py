@@ -32,7 +32,8 @@ def api_session(backend: str):
             url = next((l.split("=", 1)[1] for l in state.read_text().splitlines() if l.startswith("API_URL=")), "")
     headers = {"Authorization": f"Bearer {os.environ['TEST_TOKEN']}"} if os.getenv("TEST_TOKEN") else {}
     if url:
-        with httpx.Client(base_url=url, timeout=60, headers=headers) as c:
+        # API_TIMEOUT : recette juste après un déploiement, les runtimes démarrent à froid (module 15.2)
+        with httpx.Client(base_url=url, timeout=float(os.getenv("API_TIMEOUT", "60")), headers=headers) as c:
             yield c
         return
     if backend != "local":
