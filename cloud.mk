@@ -673,7 +673,8 @@ drift:                ## 15.3 Dérive : plan en lecture, code 2 si l'infrastruct
 	if [ $$code = 2 ]; then echo "Dérive détectée (code 2)"; fi; exit $$code
 
 # --- Fiabilité (module 16), sur la pile locale ----------------------------------------------------------
-RELIABILITY = $(PY) scripts/resilience.py
+LOCAL_API ?= http://localhost:8085        # pile locale du module 13 (le port 8080 peut être pris sur le poste)
+RELIABILITY = API_URL=$(LOCAL_API) $(PY) scripts/resilience.py
 reliability-map:      ## 16.1 Carte des défaillances et des protections en place (API locale)
 	@$(RELIABILITY) map
 
