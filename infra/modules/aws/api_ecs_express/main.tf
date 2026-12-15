@@ -49,13 +49,16 @@ resource "aws_iam_role" "task" {
   assume_role_policy = data.aws_iam_policy_document.ecs_tasks.json
   tags               = var.tags
 }
+locals {
+  orchestrators = compact([var.orchestrator_arn, var.canary_orchestrator_arn])
+  invoke_arns   = concat(local.orchestrators, [for a in local.orchestrators : "${a}/runtime-endpoint/*"])
+}
 resource "aws_iam_role_policy" "task" {
   name = "api"
   role = aws_iam_role.task.id
   policy = jsonencode({ Version = "2012-10-17", Statement = [
     { Effect = "Allow", Action = ["bedrock-agentcore:InvokeAgentRuntime"],
-    Resource = compact([var.orchestrator_arn, "${var.orchestrator_arn}/runtime-endpoint/*", var.canary_orchestrator_arn,
-    var.canary_orchestrator_arn == "" ? "" : "${var.canary_orchestrator_arn}/runtime-endpoint/*"]) },
+    Resource = local.invoke_arns },
     # Résolution du nom agentcore://orchestrator (aucun ARN dans la configuration du conteneur)
     { Effect = "Allow", Action = ["bedrock-agentcore:ListAgentRuntimes"], Resource = "*" },
   ] })
