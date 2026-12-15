@@ -315,7 +315,7 @@ resource "aws_bedrockagentcore_policy_engine" "this" {
 }
 resource "aws_bedrockagentcore_policy" "tools" {
   for_each         = fileset(var.cedar_dir, "*.cedar")
-  name             = trimsuffix(each.value, ".cedar")
+  name             = "${var.environment}_${trimsuffix(each.value, ".cedar")}" # noms uniques dans le compte
   description      = "Politique ShopAssist (agentcore/policies/cedar/${each.value})"
   policy_engine_id = aws_bedrockagentcore_policy_engine.this.policy_engine_id
   validation_mode  = "FAIL_ON_ANY_FINDINGS"
