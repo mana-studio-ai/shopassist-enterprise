@@ -421,7 +421,7 @@ async def chaos_status():
     from shopassist_orchestrator import resilience
     return {"chaos": resilience.CHAOS, "settings": resilience.settings(),
             "read_only_agents": sorted(resilience.READ_ONLY_AGENTS),
-            "router_fallback": os.getenv("BEDROCK_MODEL_FALLBACK"),
+            "router_fallback": os.getenv("BEDROCK_MODEL_FALLBACK"), "token_budget": orchestrator.token_budget(),
             "circuit": {"failures": orchestrator.BREAKER.failures, "cooldown_s": orchestrator.BREAKER.cooldown_s,
                         "state": {a: orchestrator.BREAKER.status(a) for a in orchestrator.load_catalog()}}}
 

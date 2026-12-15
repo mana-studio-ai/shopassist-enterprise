@@ -36,7 +36,8 @@ def reliability_map(_a):
         ("Pannes répétées", "tous", f"disjoncteur : ouvert après {s['circuit']['failures']} échecs, "
                                     f"essai après {s['circuit']['cooldown_s']:.0f} s"),
         ("Réponse invalide", "tous", "réponse vide ou tronquée = échec"),
-        ("Agent en boucle", "tous", "budget de tokens par conversation (module 14)"),
+        ("Agent en boucle", "tous", f"budget de {s['token_budget']:,} tokens par conversation".replace(",", " ")
+         if s.get("token_budget") else "aucun budget de tokens : à définir (CONVERSATION_TOKEN_BUDGET)"),
         ("Agent compromis", "tous", "bouton d'arrêt (module 11), mode dégradé"),
     ]
     print(f"{'DÉFAILLANCE':<22}{'AGENTS':<28}PROTECTION")
