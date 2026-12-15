@@ -1,7 +1,9 @@
 name: app
 on:
   pull_request:
-  push: { branches: [main] }
+  push:
+    branches: [main]
+    paths-ignore: ["infra/**", "policies/**", "docs/**", ".github/workflows/infra-*.yml"]   # l'infrastructure a son pipeline
 permissions: { id-token: write, contents: read, pull-requests: write, packages: write }
 env:
   REGISTRY: ghcr.io/${{ github.repository }}
