@@ -650,11 +650,22 @@ load-test:            ## Test de charge k6 : make load-test API_URL=... [VUS=20]
 	k6 run -e API_URL=$(API_URL) -e VUS=$${VUS:-20} load/shopassist.js
 
 # --- Exploitation (module 15) --------------------------------------------------------------------------
-canary:               ## make canary AGENT=refund CLOUD=aws VERSION=1.3.0 PERCENT=10
-	$(OPS) canary --agent $(AGENT) --cloud $(CLOUD) --version $(VERSION) --percent $(PERCENT)
+# Canary (module 15.5) : l'API de production envoie PERCENT % des conversations aux runtimes de la préproduction.
+# Les étiquettes déployées sont relues sur AgentCore : make canary ne redéploie jamais un runtime.
+CANARY_TF = $(AWS_TF) terraform apply -auto-approve -input=false -no-color -var staging=true \
+  -var image_tag=$$($(PY) scripts/ops.py stages --tag production) -var image_tag_staging=$$($(PY) scripts/ops.py stages --tag staging) \
+  -target=module.api
+canary:               ## make canary PERCENT=10 (AWS : nouvelle version en préproduction, part du trafic de production)
+	@$(CANARY_TF) -var canary_percent=$(PERCENT) | grep -E "^Apply complete|Error|Modifications complete"
+	@echo "Canary : $(PERCENT) % des conversations de production → version de la préproduction"
+	@$(PY) scripts/ops.py stages
 
-rollback:             ## make rollback AGENT=refund CLOUD=aws
-	$(OPS) rollback --agent $(AGENT) --cloud $(CLOUD)
+rollback:             ## make rollback : 100 % du trafic de production sur la version stable
+	@$(CANARY_TF) -var canary_percent=0 | grep -E "^Apply complete|Error|Modifications complete"
+	@echo "Rollback : 100 % des conversations sur la version de production"
+
+canary-report:        ## make canary-report N=40 : conversations de production réparties par version (succès, latence, coût)
+	@cd scripts && ../$(PY) canary_report.py --n $${N:-40}
 
 chaos-model:          ## Panne du modèle principal : make chaos-model CLOUD=azure MODEL=chat-main-eu
 	$(OPS) chaos-model --cloud $(CLOUD) --model $(MODEL)

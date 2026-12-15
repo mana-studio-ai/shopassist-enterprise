@@ -161,7 +161,7 @@ def rollback(a):
 
 
 # --- Environnements (module 15) ------------------------------------------------------------------------
-def stages(_a):
+def stages(a):
     """Étiquette d'image et version des runtimes AgentCore de la préproduction (staging) et de la production (dev)."""
     import boto3
     ctl = boto3.client("bedrock-agentcore-control", region_name=os.getenv("AWS_REGION", "eu-central-1"))
@@ -178,6 +178,11 @@ def stages(_a):
         token = page.get("nextToken")
         if not token:
             break
+    if getattr(a, "tag", None):              # make canary : étiquette déployée, pour ne rien redéployer par erreur
+        wanted = {"staging": "préproduction", "production": "production"}[a.tag]
+        tags = sorted({t for _, t, _ in rows.get(wanted, [])})
+        print(tags[0] if len(tags) == 1 else "")
+        return
     for stage in ("préproduction", "production"):
         agents = sorted(rows.get(stage, []))
         tags = sorted({t for _, t, _ in agents})
@@ -509,7 +514,7 @@ if __name__ == "__main__":
     cmd("canary", canary, ("--agent", {"required": True}), ("--cloud", {"required": True}), ("--version", {"required": True}),
         ("--percent", {"type": int, "default": 10}), ("--url", {}))
     cmd("rollback", rollback, ("--agent", {"required": True}), ("--cloud", {"required": True}))
-    cmd("stages", stages)
+    cmd("stages", stages, ("--tag", {"choices": ["staging", "production"]}))
     cmd("mc-whoami", mc_whoami)
     cmd("mc-adopt", mc_adopt)
     cmd("mc-ask", mc_ask, ("message", {}), ("--user", {"default": "sarah"}), ("--thread", {"default": ""}),

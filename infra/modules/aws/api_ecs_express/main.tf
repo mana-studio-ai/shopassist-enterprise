@@ -8,6 +8,11 @@ variable "name" { type = string }
 variable "image" { type = string }
 variable "environment" { type = map(string) }
 variable "orchestrator_arn" { type = string }
+variable "canary_orchestrator_arn" {
+  description = "Module 15.5 : orchestrateur de la nouvelle version (canary), vide sans canary"
+  type        = string
+  default     = ""
+}
 variable "tags" {
   type    = map(string)
   default = {}
@@ -49,7 +54,8 @@ resource "aws_iam_role_policy" "task" {
   role = aws_iam_role.task.id
   policy = jsonencode({ Version = "2012-10-17", Statement = [
     { Effect = "Allow", Action = ["bedrock-agentcore:InvokeAgentRuntime"],
-    Resource = [var.orchestrator_arn, "${var.orchestrator_arn}/runtime-endpoint/*"] },
+    Resource = compact([var.orchestrator_arn, "${var.orchestrator_arn}/runtime-endpoint/*", var.canary_orchestrator_arn,
+    var.canary_orchestrator_arn == "" ? "" : "${var.canary_orchestrator_arn}/runtime-endpoint/*"]) },
     # Résolution du nom agentcore://orchestrator (aucun ARN dans la configuration du conteneur)
     { Effect = "Allow", Action = ["bedrock-agentcore:ListAgentRuntimes"], Resource = "*" },
   ] })

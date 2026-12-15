@@ -91,10 +91,10 @@ def gateway_token(secret_name: str | None = None) -> str:
     return token["access_token"]
 
 
-def runtime_name(name: str) -> str:
+def runtime_name(name: str, target: str | None = None) -> str:
     """Nom AgentCore d'un runtime du projet : shopassist_<cible>_<runtime> (nommage du CLI AgentCore 1.0.3)."""
     project = os.getenv("AGENTCORE_PROJECT", "shopassist")
-    return f"{project}_{os.getenv('AGENTCORE_TARGET', 'default')}_{name}"
+    return f"{project}_{target or os.getenv('AGENTCORE_TARGET', 'default')}_{name}"
 
 
 def runtime_url(arn: str, mcp: bool = False) -> str:
@@ -107,10 +107,10 @@ def runtime_url(arn: str, mcp: bool = False) -> str:
 
 
 @lru_cache(maxsize=32)
-def _resolve_arn(name: str) -> str:
+def _resolve_arn(name: str, target: str | None = None) -> str:
     import boto3
     client = boto3.client("bedrock-agentcore-control", region_name=region())
-    wanted, token = runtime_name(name), None
+    wanted, token = runtime_name(name, target), None
     while True:
         page = client.list_agent_runtimes(**({"nextToken": token} if token else {}))
         for rt in page.get("agentRuntimes", []):
@@ -121,11 +121,13 @@ def _resolve_arn(name: str) -> str:
             raise LookupError(f"Runtime AgentCore {wanted} introuvable : est-il déployé ?")
 
 
-def resolve(url: str, mcp: bool = False) -> str:
-    """`agentcore://<runtime>` → URL HTTPS du runtime déployé ; toute autre URL est renvoyée telle quelle."""
+def resolve(url: str, mcp: bool = False, target: str | None = None) -> str:
+    """`agentcore://<runtime>` → URL HTTPS du runtime déployé ; toute autre URL est renvoyée telle quelle.
+
+    `target` : une autre cible que AGENTCORE_TARGET (canary du module 15.5 : runtimes de la nouvelle version)."""
     if not url.startswith(SCHEME):
         return url
-    return runtime_url(_resolve_arn(url[len(SCHEME):].strip("/")), mcp=mcp)
+    return runtime_url(_resolve_arn(url[len(SCHEME):].strip("/"), target), mcp=mcp)
 
 
 def session_id(key: str | None = None) -> str:

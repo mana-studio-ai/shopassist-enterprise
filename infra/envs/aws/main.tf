@@ -162,11 +162,15 @@ module "api" {
   name             = local.name
   image            = "${module.images.registry}/${var.project}-api:${var.image_tag}"
   orchestrator_arn = module.agentcore.orchestrator_arn
+  # Canary (module 15.5) : une part des conversations de production va aux runtimes de la préproduction
+  canary_orchestrator_arn = var.staging && var.canary_percent > 0 ? module.agentcore_staging[0].orchestrator_arn : ""
   environment = {
     CLOUD             = "aws"
     AWS_REGION        = var.region
     ORCHESTRATOR_URL  = "agentcore://orchestrator" # désigné par son nom, aucun ARN dans le conteneur
     AGENTCORE_TARGET  = var.environment
+    CANARY_TARGET     = var.staging && var.canary_percent > 0 ? "staging" : ""
+    CANARY_PERCENT    = tostring(var.canary_percent)
     ORCHESTRATOR_AUTH = "jwt" # l'API transmet le jeton Cognito du client (module 5.1)
     CORS_ORIGINS      = module.console.console_url
   }
