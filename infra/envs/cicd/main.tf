@@ -43,6 +43,16 @@ resource "aws_iam_role_policy_attachment" "deploy" {
   policy_arn = "arn:aws:iam::aws:policy/PowerUserAccess" # formation : à restreindre en entreprise
 }
 
+# PowerUserAccess exclut IAM : Terraform doit pourtant lire les rôles existants et les passer aux runtimes.
+resource "aws_iam_role_policy" "deploy_iam" {
+  name = "terraform-iam-read-pass"
+  role = aws_iam_role.deploy.id
+  policy = jsonencode({ Version = "2012-10-17", Statement = [
+    { Effect = "Allow", Action = ["iam:Get*", "iam:List*"], Resource = "*" },
+    { Effect = "Allow", Action = ["iam:PassRole", "iam:PutRolePolicy", "iam:UpdateAssumeRolePolicy"],
+  Resource = "arn:aws:iam::*:role/shopassist-*" }] })
+}
+
 # --- Azure ------------------------------------------------------------------------------------------
 resource "azuread_application" "deploy" { display_name = "shopassist-github-deploy" }
 resource "azuread_service_principal" "deploy" { client_id = azuread_application.deploy.client_id }
