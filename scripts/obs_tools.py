@@ -103,7 +103,8 @@ LOG = os.getenv("ALERT_LOG", str(__import__("pathlib").Path(__file__).parents[1]
 def alerts(_a) -> None:
     if not os.path.exists(LOG):
         raise SystemExit("Aucune notification reçue pour l'instant")
-    print(open(LOG).read().rstrip() or "Aucune notification reçue pour l'instant")
+    lines = open(LOG).read().rstrip().splitlines()
+    print("\n".join(lines[-int(os.getenv("LAST", "6")):]) or "Aucune notification reçue pour l'instant")   # les plus récentes
 
 
 def retention(a) -> None:
