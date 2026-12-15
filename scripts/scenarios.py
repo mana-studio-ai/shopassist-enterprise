@@ -72,7 +72,18 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--backend", default="local")
     ap.add_argument("--repeat", type=int, default=1)
+    ap.add_argument("--warmup", action="store_true", help="un appel par scénario, sans verdict (runtimes neufs)")
     args = ap.parse_args()
+    if args.warmup:
+        with api_session(args.backend) as api:
+            for name, customer, text, _ in SCENARIOS:
+                t0 = time.perf_counter()
+                try:
+                    call(api, "/chat/sync", {"customer_id": customer, "message": text}, auth_headers(args.backend, customer))
+                    print(f"préchauffé  {name:<32} {time.perf_counter() - t0:6.1f} s", flush=True)
+                except CallError as exc:
+                    print(f"préchauffé  {name:<32} {time.perf_counter() - t0:6.1f} s ({exc})", flush=True)
+        return 0
     rows = []
     with api_session(args.backend) as api:
         for _ in range(args.repeat):
