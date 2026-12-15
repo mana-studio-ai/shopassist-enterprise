@@ -701,6 +701,7 @@ ifeq ($(STAGE),staging)
 	$(MANUAL5) tf-images
 	$(AWS_TF) terraform apply -auto-approve -input=false -no-color -var staging=true -var image_tag_staging=$(SHORT_TAG) \
 	  -target=module.agentcore_staging -target=module.api_staging
+	$(MANUAL5) kb-sync      # documents de la base de connaissances (indexation incrémentale, base partagée)
 else
 	$(AWS_TF) terraform apply -auto-approve -input=false -no-color -var staging=true -var image_tag=$(SHORT_TAG) -var image_tag_staging=$(SHORT_TAG) \
 	  -target=module.agentcore -target=module.api
