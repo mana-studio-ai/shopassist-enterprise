@@ -211,7 +211,7 @@ async def run_turn(customer_id: str, message: str, thread_id: str, token: str | 
         return result
 
 
-EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+")
+EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 
 
 def foreign_emails(answer: str, customer_id: str) -> list[str]:
