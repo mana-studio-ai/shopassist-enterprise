@@ -29,8 +29,7 @@ jobs:
           terraform init -backend-config=backend.hcl -input=false >/dev/null
           set +e
           terraform plan -lock=false -detailed-exitcode -input=false -no-color \
-            -var image_tag="$(cd ../../.. && api/.venv/bin/python scripts/ops.py stages --tag production)" \
-            -var image_tag_staging="$(cd ../../.. && api/.venv/bin/python scripts/ops.py stages --tag staging)" > plan.txt
+            $(cd ../../.. && api/.venv/bin/python scripts/ops.py stages --tfvars) > plan.txt
           code=$?
           set -e
           grep -E '^  # .* (will|must) be|^\s+[~+-] [a-z_]+ += .* -> |^Plan:|No changes' plan.txt | sed 's/^  # //' | tee summary.txt
