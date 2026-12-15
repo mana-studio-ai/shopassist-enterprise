@@ -88,6 +88,7 @@ jobs:
       - name: Signature sans clé (OIDC)
         run: for n in orchestrator orders knowledge refund analyst mcp-orders api console; do cosign sign --yes "$REGISTRY/$n:${{ github.sha }}"; done
   deploy-staging:
+    concurrency: { group: terraform-state-aws, cancel-in-progress: false }   # un seul apply à la fois sur le state
     if: vars.CLOUD_READY == 'true'   # à activer au module 15.1 (variable du dépôt)
     needs: sign
     runs-on: ubuntu-latest

@@ -4,6 +4,7 @@ on:
 permissions: { id-token: write, contents: read, actions: read }
 jobs:
   apply:
+    concurrency: { group: terraform-state-aws, cancel-in-progress: false }   # un seul apply à la fois sur le state
     if: vars.CLOUD_READY == 'true'   # à activer au module 15.1 (variable du dépôt)
     name: apply-${{ matrix.env }}
     runs-on: ubuntu-latest
