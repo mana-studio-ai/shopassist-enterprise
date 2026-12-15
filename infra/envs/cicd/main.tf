@@ -18,7 +18,13 @@ variable "aws_region" {
 variable "azure_subscription_id" { type = string }
 variable "gcp_project" { type = string }
 
-locals { subject = "repo:${var.repository}:environment:production" }
+# Seuls les jobs de ce dépôt qui tournent dans un environnement GitHub approuvé obtiennent des droits :
+# la préproduction (staging) et la production. Une autre branche, un autre dépôt, un job sans environnement : refusés.
+variable "environments" {
+  type    = list(string)
+  default = ["staging", "production"]
+}
+locals { subjects = [for e in var.environments : "repo:${var.repository}:environment:${e}"] }
 
 # --- AWS --------------------------------------------------------------------------------------------
 resource "aws_iam_openid_connect_provider" "github" {
@@ -30,7 +36,7 @@ resource "aws_iam_role" "deploy" {
   assume_role_policy = jsonencode({ Version = "2012-10-17", Statement = [{ Effect = "Allow",
     Principal = { Federated = aws_iam_openid_connect_provider.github.arn }, Action = "sts:AssumeRoleWithWebIdentity",
     Condition = { StringEquals = { "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com",
-  "token.actions.githubusercontent.com:sub" = local.subject } } }] })
+  "token.actions.githubusercontent.com:sub" = local.subjects } } }] })
 }
 resource "aws_iam_role_policy_attachment" "deploy" {
   role       = aws_iam_role.deploy.name
@@ -41,10 +47,11 @@ resource "aws_iam_role_policy_attachment" "deploy" {
 resource "azuread_application" "deploy" { display_name = "shopassist-github-deploy" }
 resource "azuread_service_principal" "deploy" { client_id = azuread_application.deploy.client_id }
 resource "azuread_application_federated_identity_credential" "github" {
+  for_each       = toset(var.environments)
   application_id = azuread_application.deploy.id
-  display_name   = "github-production"
+  display_name   = "github-${each.key}"
   issuer         = "https://token.actions.githubusercontent.com"
-  subject        = local.subject
+  subject        = "repo:${var.repository}:environment:${each.key}"
   audiences      = ["api://AzureADTokenExchange"]
 }
 resource "azurerm_role_assignment" "deploy" {
@@ -60,8 +67,12 @@ resource "google_iam_workload_identity_pool_provider" "github" {
   workload_identity_pool_id          = google_iam_workload_identity_pool.github.workload_identity_pool_id
   workload_identity_pool_provider_id = "github"
   oidc { issuer_uri = "https://token.actions.githubusercontent.com" }
-  attribute_mapping   = { "google.subject" = "assertion.sub", "attribute.repository" = "assertion.repository" }
-  attribute_condition = "assertion.repository == '${var.repository}'"
+  attribute_mapping = {
+    "google.subject"         = "assertion.sub"
+    "attribute.repository"   = "assertion.repository"
+    "attribute.environment"  = "assertion.environment"
+  }
+  attribute_condition = "assertion.repository == '${var.repository}' && assertion.environment in ${jsonencode(var.environments)}"
 }
 resource "google_service_account" "deploy" { account_id = "shopassist-github-deploy" }
 resource "google_service_account_iam_member" "wif" {

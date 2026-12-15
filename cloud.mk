@@ -677,11 +677,27 @@ governance-report:    ## Registre consolidé des agents (propriétaire, évaluat
 manifests-check:      ## Vérifie les manifestes d'agents (empreinte du prompt, version de la carte)
 	$(PY) scripts/check_manifests.py
 
-# --- Déploiements applicatifs (pipeline app, module 14.2) ----------------------------------------------
+# --- Déploiements applicatifs (pipeline app, module 15.2) ----------------------------------------------
+# AWS : préproduction (runtimes shopassist_staging_*, API dédiée) puis production (shopassist_dev_*, API principale).
+# La production reçoit exactement l'étiquette validée en préproduction : aucune reconstruction entre les deux.
 STAGE ?= staging
-deploy-aws:           ## Pousse les images et met à jour les runtimes AgentCore et l'API (TAG=..., STAGE=...)
-	$(MAKE) aws-push-images aws-push-api TAG=$(TAG)
-	cd infra/envs/aws && terraform init -backend-config=../../backend-aws.hcl -input=false >/dev/null && terraform apply -auto-approve -var image_tag=$(TAG) -target=module.agentcore -target=module.api
+SHORT_TAG = $(shell echo $(TAG) | cut -c1-12)
+AWS_TF = cd infra/envs/aws && terraform init -backend-config=../../backend-aws.hcl -input=false >/dev/null &&
+deploy-aws:           ## make deploy-aws STAGE=staging|production [TAG=<commit 12 caractères>]
+	@test -n "$(TAG)" || { echo "TAG manquant"; exit 1; }
+ifeq ($(STAGE),staging)
+	$(AWS_TF) true
+	$(MANUAL5) tf-images
+	$(AWS_TF) terraform apply -auto-approve -input=false -no-color -var staging=true -var image_tag_staging=$(SHORT_TAG) \
+	  -target=module.agentcore_staging -target=module.api_staging
+else
+	$(AWS_TF) terraform apply -auto-approve -input=false -no-color -var staging=true -var image_tag=$(SHORT_TAG) \
+	  -target=module.agentcore -target=module.api
+endif
+	@$(PY) scripts/ops.py stages
+
+deploy-aws-status:    ## Étiquette déployée en préproduction et en production (images des runtimes orchestrator)
+	@$(PY) scripts/ops.py stages
 
 deploy-azure:         ## Hosted agents (azd deploy) et API Container Apps
 	azd deploy --environment $(STAGE)

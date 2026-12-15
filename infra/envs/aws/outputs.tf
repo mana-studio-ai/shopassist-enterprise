@@ -1,5 +1,6 @@
 output "console_url" { value = module.console.console_url }
 output "api_url" { value = module.api.api_url }
+output "api_url_staging" { value = var.staging ? module.api_staging[0].api_url : null }
 output "gateway_url" { value = module.agentcore.gateway_url }
 # Lus par make aws-tf-env (fichier .aws-manual.env des commandes make aws-*) et make aws-tf-console
 output "console_bucket" { value = module.console.bucket }
