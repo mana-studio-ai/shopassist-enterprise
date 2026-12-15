@@ -1,0 +1,39 @@
+name: drift
+# Module 15.3 : chaque nuit, un plan en lecture compare l'infrastructure réelle au code.
+# Code de sortie 2 de -detailed-exitcode = dérive : le job échoue et le résumé liste les ressources modifiées à la main.
+on:
+  schedule: [{ cron: "17 5 * * *" }]
+  workflow_dispatch:
+permissions: { id-token: write, contents: read }
+jobs:
+  drift:
+    if: vars.CLOUD_READY == 'true'
+    runs-on: ubuntu-latest
+    environment: staging            # lecture seule : même identité que le plan des pull requests
+    strategy: { matrix: { env: "${{ fromJSON(vars.PLAN_ENVS || '[\"aws\", \"azure\", \"gcp\"]') }}" } }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.3.3
+      - uses: hashicorp/setup-terraform@v4
+        with: { terraform_version: 1.17.2, terraform_wrapper: false }
+      - uses: aws-actions/configure-aws-credentials@v6
+        with: { role-to-assume: "${{ vars.AWS_ROLE_ARN }}", aws-region: eu-central-1 }
+      - if: matrix.env == 'aws'
+        run: scripts/ci/aws_prepare.sh
+        env: { BACKEND_HCL: "${{ vars.BACKEND_HCL_AWS }}" }
+      - name: plan de dérive
+        working-directory: infra/envs/${{ matrix.env }}
+        env: { TF_VAR_model_small: "${{ vars.MODEL_SMALL_AWS }}", TF_VAR_staging: "true" }
+        run: |
+          echo '${{ vars[format('BACKEND_HCL_{0}', matrix.env)] }}' > backend.hcl
+          terraform init -backend-config=backend.hcl -input=false >/dev/null
+          set +e
+          terraform plan -lock=false -detailed-exitcode -input=false -no-color \
+            -var image_tag="$(cd ../../.. && api/.venv/bin/python scripts/ops.py stages --tag production)" \
+            -var image_tag_staging="$(cd ../../.. && api/.venv/bin/python scripts/ops.py stages --tag staging)" > plan.txt
+          code=$?
+          set -e
+          grep -E '^  # .* (will|must) be|^\s+[~+-] [a-z_]+ += .* -> |^Plan:|No changes' plan.txt | sed 's/^  # //' | tee summary.txt
+          { echo "### Dérive Terraform (${{ matrix.env }})"; echo '```'; cat summary.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$code" = 2 ]; then echo "::error::Dérive détectée : l'infrastructure ne correspond plus au code"; exit 1; fi
+          exit "$code"
