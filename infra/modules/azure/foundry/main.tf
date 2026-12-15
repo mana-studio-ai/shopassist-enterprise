@@ -85,7 +85,7 @@ resource "azapi_resource_action" "blocklist_card" {
   resource_id = azapi_resource.blocklist.id
   action      = "addRaiBlocklistItems"
   method      = "POST"
-  body = [{ name = "numero-carte", properties = { pattern = "\\b\\d(?:[ -]?\\d){12,18}\\b", isRegex = true } }]
+  body        = [{ name = "numero-carte", properties = { pattern = "\\b\\d(?:[ -]?\\d){12,18}\\b", isRegex = true } }]
 }
 resource "azapi_resource" "guardrail" {
   type      = "Microsoft.CognitiveServices/accounts/raiPolicies@2025-06-01"
@@ -185,12 +185,12 @@ resource "azapi_resource" "app_insights_connection" {
 # Sans lui, les agents se créent mais leurs points d'accès répondent « Project not found ». Le portail le crée
 # automatiquement ; azurerm ne le fait pas. Une mise à jour n'est pas possible : le remplacer en cas de changement.
 resource "azapi_resource" "capability_host" {
-  type      = "Microsoft.CognitiveServices/accounts/capabilityHosts@2025-10-01-preview"
-  name      = "agents"
-  parent_id = azurerm_cognitive_account.foundry.id
-  body = { properties = { capabilityHostKind = "Agents", enablePublicHostingEnvironment = true } }
+  type                      = "Microsoft.CognitiveServices/accounts/capabilityHosts@2025-10-01-preview"
+  name                      = "agents"
+  parent_id                 = azurerm_cognitive_account.foundry.id
+  body                      = { properties = { capabilityHostKind = "Agents", enablePublicHostingEnvironment = true } }
   schema_validation_enabled = false
-  depends_on = [azapi_resource.project]
+  depends_on                = [azapi_resource.project]
 }
 
 output "account_id" { value = azurerm_cognitive_account.foundry.id }

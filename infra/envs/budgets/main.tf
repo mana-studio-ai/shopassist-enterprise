@@ -60,7 +60,7 @@ resource "aws_budgets_budget" "monthly" {
       subscriber_email_addresses = var.alert_emails
     }
   }
-  notification {                                   # prévision : prévenir avant de dépasser
+  notification { # prévision : prévenir avant de dépasser
     comparison_operator        = "GREATER_THAN"
     threshold                  = 100
     threshold_type             = "PERCENTAGE"
@@ -123,5 +123,5 @@ resource "google_billing_budget" "monthly" {
 
 output "budgets" {
   value = { aws = aws_budgets_budget.monthly.name, azure = azurerm_consumption_budget_subscription.monthly.name,
-            gcp = google_billing_budget.monthly.display_name }
+  gcp = google_billing_budget.monthly.display_name }
 }

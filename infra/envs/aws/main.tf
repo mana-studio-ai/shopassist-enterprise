@@ -73,33 +73,33 @@ module "carrier" {
 }
 
 module "agentcore" {
-  source               = "../../modules/aws/agentcore"
-  project              = var.project
-  environment          = var.environment
-  images               = local.runtimes
-  repository_arns      = module.images.repository_arns
-  kms_key_arn          = module.kms.key_arn
-  model_main           = var.model_main
-  model_small          = var.model_small
-  guardrail_id         = module.guardrail.guardrail_id
-  guardrail_arn        = module.guardrail.guardrail_arn
-  guardrail_version    = module.guardrail.guardrail_version
-  knowledge_base_id    = module.knowledge_base.knowledge_base_id
-  knowledge_base_arn   = module.knowledge_base.knowledge_base_arn
-  discovery_url        = module.identity.discovery_url
-  console_client_id    = module.identity.console_client_id
-  agents_client_id     = module.identity.agents_client_id
-  agents_secret_arn    = module.identity.agents_secret_arn
-  agents_secret_name   = module.identity.agents_secret_name
-  carrier_url          = module.carrier.url
-  carrier_api_key      = module.carrier.api_key
-  carrier_openapi_path = "${path.root}/../../../mcp-servers/carrier/openapi.yaml"
-  cedar_dir            = "${path.root}/../../../agentcore/policies/cedar"
-  policy_mode          = var.policy_mode
-  evaluation_sampling  = var.evaluation_sampling
-  private_network      = var.private_network
-  subnet_ids           = var.private_network ? module.network[0].private_subnet_ids : []
-  security_group_ids   = var.private_network ? [module.network[0].security_group_id] : []
+  source                 = "../../modules/aws/agentcore"
+  project                = var.project
+  environment            = var.environment
+  images                 = local.runtimes
+  repository_arns        = module.images.repository_arns
+  kms_key_arn            = module.kms.key_arn
+  model_main             = var.model_main
+  model_small            = var.model_small
+  guardrail_id           = module.guardrail.guardrail_id
+  guardrail_arn          = module.guardrail.guardrail_arn
+  guardrail_version      = module.guardrail.guardrail_version
+  knowledge_base_id      = module.knowledge_base.knowledge_base_id
+  knowledge_base_arn     = module.knowledge_base.knowledge_base_arn
+  discovery_url          = module.identity.discovery_url
+  console_client_id      = module.identity.console_client_id
+  agents_client_id       = module.identity.agents_client_id
+  agents_secret_arn      = module.identity.agents_secret_arn
+  agents_secret_name     = module.identity.agents_secret_name
+  carrier_url            = module.carrier.url
+  carrier_api_key        = module.carrier.api_key
+  carrier_openapi_path   = "${path.root}/../../../mcp-servers/carrier/openapi.yaml"
+  cedar_dir              = "${path.root}/../../../agentcore/policies/cedar"
+  policy_mode            = var.policy_mode
+  evaluation_sampling    = var.evaluation_sampling
+  private_network        = var.private_network
+  subnet_ids             = var.private_network ? module.network[0].private_subnet_ids : []
+  security_group_ids     = var.private_network ? [module.network[0].security_group_id] : []
   orchestrator_extra_env = var.orchestrator_extra_env
 }
 
