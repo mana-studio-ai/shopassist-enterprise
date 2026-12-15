@@ -174,20 +174,36 @@ def stages(a):
                 if name.startswith(prefix):
                     d = ctl.get_agent_runtime(agentRuntimeId=rt["agentRuntimeId"])
                     uri = d["agentRuntimeArtifact"]["containerConfiguration"]["containerUri"]
-                    rows.setdefault(stage, []).append((name[len(prefix):], uri.rsplit(":", 1)[-1], d.get("agentRuntimeVersion", "?")))
+                    model = (d.get("environmentVariables") or {}).get("BEDROCK_MODEL_MAIN", "")
+                    rows.setdefault(stage, []).append((name[len(prefix):], uri.rsplit(":", 1)[-1], d.get("agentRuntimeVersion", "?"), model))
         token = page.get("nextToken")
         if not token:
             break
+    stage_of = {"staging": "préproduction", "production": "production"}
     if getattr(a, "tag", None):              # make canary : étiquette déployée, pour ne rien redéployer par erreur
-        wanted = {"staging": "préproduction", "production": "production"}[a.tag]
-        tags = sorted({t for _, t, _ in rows.get(wanted, [])})
+        tags = sorted({t for _, t, _, _ in rows.get(stage_of[a.tag], [])})
         print(tags[0] if len(tags) == 1 else "")
+        return
+    if getattr(a, "tfvars", False):          # plan, dérive, canary : décrire ce qui tourne, sans rien redéployer
+        out = []
+        for var, stage, i in (("image_tag", "production", 1), ("image_tag_staging", "préproduction", 1),
+                              ("model_main", "production", 3), ("model_main_staging", "préproduction", 3)):
+            vals = sorted({r[i] for r in rows.get(stage, []) if r[i]})
+            if len(vals) == 1:
+                out.append(f"-var {var}={vals[0]}")
+        print(" ".join(out))
+        return
+    if getattr(a, "model", None):            # modèle principal déployé (variable BEDROCK_MODEL_MAIN des runtimes)
+        models = sorted({m for _, _, _, m in rows.get(stage_of[a.model], []) if m})
+        print(models[0] if len(models) == 1 else "")
         return
     for stage in ("préproduction", "production"):
         agents = sorted(rows.get(stage, []))
-        tags = sorted({t for _, t, _ in agents})
-        print(f"{stage:<14} {len(agents)} runtimes · image {', '.join(tags) or 'aucune'} · versions "
-              + " ".join(f"{n}={v}" for n, _, v in agents))
+        tags = sorted({t for _, t, _, _ in agents})
+        models = sorted({m.removeprefix("eu.amazon.").removesuffix("-v1:0") for _, _, _, m in agents if m})
+        versions = sorted({str(v) for _, _, v, _ in agents})
+        print(f"{stage:<14} {len(agents)} runtimes · image {', '.join(tags) or 'aucune'} · modèle {', '.join(models) or '?'}"
+              f" · version {', '.join(versions) or '?'}")
 
 
 # --- Multi-cloud (module 10) -----------------------------------------------------------------------
@@ -514,7 +530,8 @@ if __name__ == "__main__":
     cmd("canary", canary, ("--agent", {"required": True}), ("--cloud", {"required": True}), ("--version", {"required": True}),
         ("--percent", {"type": int, "default": 10}), ("--url", {}))
     cmd("rollback", rollback, ("--agent", {"required": True}), ("--cloud", {"required": True}))
-    cmd("stages", stages, ("--tag", {"choices": ["staging", "production"]}))
+    cmd("stages", stages, ("--tag", {"choices": ["staging", "production"]}), ("--model", {"choices": ["staging", "production"]}),
+        ("--tfvars", {"action": "store_true"}))
     cmd("mc-whoami", mc_whoami)
     cmd("mc-adopt", mc_adopt)
     cmd("mc-ask", mc_ask, ("message", {}), ("--user", {"default": "sarah"}), ("--thread", {"default": ""}),

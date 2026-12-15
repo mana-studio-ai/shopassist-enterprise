@@ -652,9 +652,8 @@ load-test:            ## Test de charge k6 : make load-test API_URL=... [VUS=20]
 # --- Exploitation (module 15) --------------------------------------------------------------------------
 # Canary (module 15.5) : l'API de production envoie PERCENT % des conversations aux runtimes de la préproduction.
 # Les étiquettes déployées sont relues sur AgentCore : make canary ne redéploie jamais un runtime.
-CANARY_TF = $(AWS_TF) terraform apply -auto-approve -input=false -no-color -var staging=true \
-  -var image_tag=$$(cd ../../.. && $(PY) scripts/ops.py stages --tag production) \
-  -var image_tag_staging=$$(cd ../../.. && $(PY) scripts/ops.py stages --tag staging) -target=module.api
+DEPLOYED = $$(cd ../../.. && $(PY) scripts/ops.py stages --tfvars)      # images et modèles en place, relus sur AgentCore
+CANARY_TF = $(AWS_TF) terraform apply -auto-approve -input=false -no-color -var staging=true $(DEPLOYED) -target=module.api
 canary:               ## make canary PERCENT=10 (AWS : nouvelle version en préproduction, part du trafic de production)
 	@$(CANARY_TF) -var canary_percent=$(PERCENT) | grep -E "^Apply complete|Error|Modifications complete"
 	@echo "Canary : $(PERCENT) % des conversations de production → version de la préproduction"
@@ -668,9 +667,7 @@ canary-report:        ## make canary-report N=40 : conversations de production r
 	@cd scripts && ../$(PY) canary_report.py --n $${N:-40}
 
 drift:                ## 15.3 Dérive : plan en lecture, code 2 si l'infrastructure ne correspond plus au code
-	@$(AWS_TF) out=$$(mktemp) && { terraform plan -lock=false -detailed-exitcode -input=false -no-color -var staging=true \
-	  -var image_tag=$$(cd ../../.. && $(PY) scripts/ops.py stages --tag production) \
-	  -var image_tag_staging=$$(cd ../../.. && $(PY) scripts/ops.py stages --tag staging) > $$out; code=$$?; } ; \
+	@$(AWS_TF) out=$$(mktemp) && { terraform plan -lock=false -detailed-exitcode -input=false -no-color -var staging=true $(DEPLOYED) > $$out; code=$$?; } ; \
 	grep -E '^  # .* (will|must) be|^\s+[~+-] [a-z_]+ += .* -> |^Plan:|No changes' $$out | sed 's/^  # //'; rm -f $$out; \
 	if [ $$code = 2 ]; then echo "Dérive détectée (code 2)"; fi; exit $$code
 
@@ -700,18 +697,19 @@ manifests-check:      ## Vérifie les manifestes d'agents (empreinte du prompt, 
 # La production reçoit exactement l'étiquette validée en préproduction : aucune reconstruction entre les deux.
 STAGE ?= staging
 SHORT_TAG = $(shell echo $(TAG) | cut -c1-12)
+MANIFEST_MODEL = $$(cd ../../.. && $(PY) scripts/check_manifests.py --env aws | cut -d= -f2)
 AWS_TF = cd infra/envs/aws && terraform init -backend-config=../../backend-aws.hcl -input=false >/dev/null &&
 deploy-aws:           ## make deploy-aws STAGE=staging|production [TAG=<commit 12 caractères>]
 	@test -n "$(TAG)" || { echo "TAG manquant"; exit 1; }
 ifeq ($(STAGE),staging)
 	$(AWS_TF) true
 	$(MANUAL5) tf-images
-	$(AWS_TF) terraform apply -auto-approve -input=false -no-color -var staging=true -var image_tag_staging=$(SHORT_TAG) \
-	  -target=module.agentcore_staging -target=module.api_staging
+	$(AWS_TF) terraform apply -auto-approve -input=false -no-color -var staging=true $(DEPLOYED) -var image_tag_staging=$(SHORT_TAG) \
+	  -var model_main_staging=$(MANIFEST_MODEL) -target=module.agentcore_staging -target=module.api_staging
 	$(MANUAL5) kb-sync      # documents de la base de connaissances (indexation incrémentale, base partagée)
 else
-	$(AWS_TF) terraform apply -auto-approve -input=false -no-color -var staging=true -var image_tag=$(SHORT_TAG) -var image_tag_staging=$(SHORT_TAG) \
-	  -target=module.agentcore -target=module.api
+	$(AWS_TF) terraform apply -auto-approve -input=false -no-color -var staging=true $(DEPLOYED) -var image_tag=$(SHORT_TAG) \
+	  -var model_main=$$(cd ../../.. && $(PY) scripts/ops.py stages --model staging) -target=module.agentcore -target=module.api   # image et modèle validés
 endif
 	@$(PY) scripts/ops.py stages
 
