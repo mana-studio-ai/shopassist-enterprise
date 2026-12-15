@@ -24,7 +24,14 @@ variable "environments" {
   type    = list(string)
   default = ["staging", "production"]
 }
-locals { subjects = [for e in var.environments : "repo:${var.repository}:environment:${e}"] }
+# Sujet du jeton GitHub au format à identifiants immuables : repo:<org>@<id>/<dépôt>@<id>:environment:<env>.
+# Un dépôt supprimé puis recréé sous le même nom a un autre identifiant : il ne peut pas hériter de la confiance.
+# Identifiants : gh api repos/<org>/<dépôt> --jq '"\(.owner.login)@\(.owner.id)/\(.name)@\(.id)"'
+variable "repository_subject" {
+  type    = string
+  default = "mana-studio-ai@357542672/shopassist-enterprise@1460502750"
+}
+locals { subjects = [for e in var.environments : "repo:${var.repository_subject}:environment:${e}"] }
 
 # --- AWS --------------------------------------------------------------------------------------------
 resource "aws_iam_openid_connect_provider" "github" {
@@ -61,7 +68,7 @@ resource "azuread_application_federated_identity_credential" "github" {
   application_id = azuread_application.deploy.id
   display_name   = "github-${each.key}"
   issuer         = "https://token.actions.githubusercontent.com"
-  subject        = "repo:${var.repository}:environment:${each.key}"
+  subject        = "repo:${var.repository_subject}:environment:${each.key}"
   audiences      = ["api://AzureADTokenExchange"]
 }
 resource "azurerm_role_assignment" "deploy" {
