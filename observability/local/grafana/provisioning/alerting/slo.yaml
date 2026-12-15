@@ -84,3 +84,19 @@ groups:
         execErrState: Error
         labels: { severity: ticket }
         annotations: { summary: "Un agent échoue plus souvent que prévu : consulter ses traces en erreur." }
+      - uid: fuite-donnees
+        title: "Fuite de données : la réponse contient l'e-mail d'un autre client"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model: { refId: A, instant: true, expr: 'sum(increase(shopassist_output_leaks[5m])) or vector(0)' }
+          - refId: C
+            datasourceUid: __expr__
+            model: { refId: C, type: threshold, expression: A, conditions: [{ evaluator: { type: gt, params: [0] } }] }
+        for: 0s
+        noDataState: OK
+        execErrState: Error
+        labels: { severity: page }
+        annotations: { summary: "Incident de sécurité : appliquer le runbook fuite de données (docs/runbooks). Contenir d'abord : bouton d'arrêt de l'agent concerné." }

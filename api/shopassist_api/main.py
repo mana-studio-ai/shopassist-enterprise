@@ -16,6 +16,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import time
 import uuid
 from pathlib import Path
@@ -196,7 +197,10 @@ async def run_turn(customer_id: str, message: str, thread_id: str, token: str | 
                              "gen_ai.input.messages": message})
         out = await GRAPH.ainvoke({"customer_id": customer_id, "question": message}, _cfg(thread_id, token))
         result = _finish(out, thread_id, customer_id, started)
-        outcome = ("validation" if result["pending_approval"] else
+        if leaked := foreign_emails(result["answer"], customer_id):       # module 16.6 : détection en sortie
+            telemetry.record_leak("email", **{"shopassist.feature": str(result["intent"])})
+            span.set_attribute("shopassist.leak", len(leaked))
+        outcome = ("fuite" if leaked else "validation" if result["pending_approval"] else
                    "dégradé" if any(s.get("step") == "degraded" for s in result["trace"]) else
                    "bloqué" if result["intent"] == "blocked" else "répondu")
         span.set_attributes({"shopassist.feature": str(result["intent"]), "shopassist.outcome": outcome,
@@ -205,6 +209,15 @@ async def run_turn(customer_id: str, message: str, thread_id: str, token: str | 
         if telemetry.enabled():                  # identifiant de la trace, pour passer d'une plainte à sa trace (13.1)
             result["trace_id"] = format(span.get_span_context().trace_id, "032x")
         return result
+
+
+EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+")
+
+
+def foreign_emails(answer: str, customer_id: str) -> list[str]:
+    """Adresses e-mail d'autres clients dans une réponse : une fuite, quelle que soit sa cause."""
+    own = CUSTOMERS.get(customer_id, {}).get("email")
+    return [e for e in EMAIL.findall(answer or "") if e != own]
 
 
 def turn_cost(trace: list[dict]) -> float | None:
