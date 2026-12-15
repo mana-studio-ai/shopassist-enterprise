@@ -1,6 +1,7 @@
 name: infra-apply
 on:
   push: { branches: [main], paths: ["infra/**"] }
+  workflow_dispatch:                 # relancer après une annulation (file d'attente du groupe de concurrence)
 permissions: { id-token: write, contents: read, actions: read }
 jobs:
   apply:
@@ -8,14 +9,15 @@ jobs:
     if: vars.CLOUD_READY == 'true'   # à activer au module 15.1 (variable du dépôt)
     name: apply-${{ matrix.env }}
     runs-on: ubuntu-latest
-    environment: production          # approbation humaine requise
+    environment: production          # branche main uniquement
     strategy:
       max-parallel: 1
       matrix: { env: "${{ fromJSON(vars.PLAN_ENVS || '[\"aws\", \"azure\", \"gcp\"]') }}" }
     steps:
       - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.3.3
       - uses: hashicorp/setup-terraform@v4
-        with: { terraform_version: 1.17.2 }
+        with: { terraform_version: 1.17.2, terraform_wrapper: false }
       - name: Plan relu sur la pull request
         uses: dawidd6/action-download-artifact@v28
         with: { workflow: infra-plan.yml, name: "plan-${{ matrix.env }}", path: plan, search_artifacts: true }
@@ -27,12 +29,20 @@ jobs:
       - uses: google-github-actions/auth@v3
         if: matrix.env == 'gcp'
         with: { workload_identity_provider: "${{ vars.GCP_WIF_PROVIDER }}", service_account: "${{ vars.GCP_SERVICE_ACCOUNT }}" }
-      - name: apply du plan enregistré (pas de nouveau plan)
+      - if: matrix.env == 'aws'
+        run: scripts/ci/aws_prepare.sh
+        env: { BACKEND_HCL: "${{ vars.BACKEND_HCL_AWS }}" }
+      - name: plan de main, comparé au plan relu, puis apply
         working-directory: infra/envs/${{ matrix.env }}
+        env: { TF_VAR_model_small: "${{ vars.MODEL_SMALL_AWS }}", TF_VAR_staging: "true" }
         run: |
           echo '${{ vars[format('BACKEND_HCL_{0}', matrix.env)] }}' > backend.hcl
-          if grep -q "No changes" "$GITHUB_WORKSPACE/plan/summary.txt" 2>/dev/null; then
-            echo "Plan relu sans changement : rien à appliquer"; exit 0
-          fi
-          terraform init -backend-config=backend.hcl -input=false
-          terraform apply -input=false "$GITHUB_WORKSPACE/plan/plan.tfplan"
+          terraform init -backend-config=backend.hcl -input=false >/dev/null
+          terraform plan -out main.tfplan -input=false -no-color \
+            -var image_tag="$(cd ../../.. && api/.venv/bin/python scripts/ops.py stages --tag production)" \
+            -var image_tag_staging="$(cd ../../.. && api/.venv/bin/python scripts/ops.py stages --tag staging)" >/dev/null
+          terraform show -json main.tfplan > main.json
+          set +e; python3 ../../../scripts/ci/compare_plans.py "$GITHUB_WORKSPACE/plan/plan.json" main.json; code=$?; set -e
+          [ "$code" = 3 ] && exit 0
+          [ "$code" = 0 ] || exit 1
+          terraform apply -input=false -no-color main.tfplan | grep -E "Modifications complete|Creation complete|Destruction complete|^Apply complete"
