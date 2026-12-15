@@ -31,5 +31,8 @@ jobs:
         working-directory: infra/envs/${{ matrix.env }}
         run: |
           echo '${{ vars[format('BACKEND_HCL_{0}', matrix.env)] }}' > backend.hcl
+          if grep -q "No changes" "$GITHUB_WORKSPACE/plan/summary.txt" 2>/dev/null; then
+            echo "Plan relu sans changement : rien à appliquer"; exit 0
+          fi
           terraform init -backend-config=backend.hcl -input=false
           terraform apply -input=false "$GITHUB_WORKSPACE/plan/plan.tfplan"
