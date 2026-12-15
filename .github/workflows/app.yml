@@ -21,7 +21,6 @@ jobs:
     env:
       LLM_PROVIDER: ${{ vars.CLOUD_READY == 'true' && 'bedrock' || 'fake' }}
       AWS_REGION: eu-central-1
-      BEDROCK_MODEL_MAIN: ${{ vars.MODEL_MAIN_AWS }}
       BEDROCK_MODEL_SMALL: ${{ vars.MODEL_SMALL_AWS }}
       EVAL_LABEL: ${{ github.event_name == 'pull_request' && format('pr{0}', github.event.number) || 'main' }}
     steps:
@@ -30,6 +29,8 @@ jobs:
       - uses: aws-actions/configure-aws-credentials@v6
         if: vars.CLOUD_READY == 'true'
         with: { role-to-assume: "${{ vars.AWS_ROLE_ARN }}", aws-region: eu-central-1 }
+      - name: Modèle épinglé dans les manifestes d'agents
+        run: uv run -q --no-project --with pyyaml python scripts/check_manifests.py --env aws | tee -a "$GITHUB_ENV"
       - run: make install && make eval BACKEND=local
       - run: api/.venv/bin/python scripts/report_md.py evals/reports > eval-report.md
         if: always()
@@ -110,7 +111,7 @@ jobs:
         run: scripts/ci/aws_prepare.sh
         env: { BACKEND_HCL: "${{ vars.BACKEND_HCL_AWS }}" }
       - run: make deploy-${{ matrix.cloud }} TAG=${{ github.sha }} STAGE=staging
-        env: { TF_VAR_model_main: "${{ vars.MODEL_MAIN_AWS }}", TF_VAR_model_small: "${{ vars.MODEL_SMALL_AWS }}" }
+        env: { TF_VAR_model_small: "${{ vars.MODEL_SMALL_AWS }}" }
   scenarios-staging:
     if: vars.CLOUD_READY == 'true'   # à activer au module 15.1 (variable du dépôt)
     needs: deploy-staging
@@ -159,4 +160,4 @@ jobs:
         env: { BACKEND_HCL: "${{ vars.BACKEND_HCL_AWS }}" }
       - name: Promotion de l'image validée en préproduction (aucune reconstruction)
         run: make deploy-${{ matrix.cloud }} TAG=${{ github.sha }} STAGE=production
-        env: { TF_VAR_model_main: "${{ vars.MODEL_MAIN_AWS }}", TF_VAR_model_small: "${{ vars.MODEL_SMALL_AWS }}" }
+        env: { TF_VAR_model_small: "${{ vars.MODEL_SMALL_AWS }}" }
