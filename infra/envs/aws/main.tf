@@ -113,7 +113,7 @@ module "agentcore_staging" {
   images               = local.staging_runtimes
   repository_arns      = module.images.repository_arns
   kms_key_arn          = module.kms.key_arn
-  model_main           = var.model_main
+  model_main           = coalesce(var.model_main_staging, var.model_main)
   model_small          = var.model_small
   guardrail_id         = module.guardrail.guardrail_id
   guardrail_arn        = module.guardrail.guardrail_arn

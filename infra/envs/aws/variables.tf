@@ -35,6 +35,11 @@ variable "model_main" {
   type        = string
   description = "Profil d'inférence européen du modèle principal (préfixe eu.)"
 }
+variable "model_main_staging" {
+  type        = string
+  description = "Modèle principal de la préproduction (celui du manifeste en cours de validation) ; vide = model_main"
+  default     = ""
+}
 variable "model_small" {
   type        = string
   description = "Profil d'inférence européen du petit modèle (préfixe eu.)"
