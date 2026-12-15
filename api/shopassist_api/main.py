@@ -84,7 +84,8 @@ class RemoteOrchestrator:
         from shopassist_domain import agentcore
         if agentcore.is_agentcore_url(self.url):
             target = canary_target(thread_id)
-            url = agentcore.resolve(self.url, mcp=True, target=target) if self.url.startswith(agentcore.SCHEME) else self.url
+            url = (agentcore.resolve(self.url, mcp=True, **({"target": target} if target else {}))
+                   if self.url.startswith(agentcore.SCHEME) else self.url)
             # Une session AgentCore par conversation : la reprise après approbation retrouve la même microVM.
             headers = {agentcore.SESSION_HEADER: agentcore.session_id(thread_id)}
             if self.jwt:
