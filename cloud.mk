@@ -679,7 +679,7 @@ reliability-map:      ## 16.1 Carte des défaillances et des protections en plac
 	@$(RELIABILITY) map
 
 ask:                  ## 16.2 Une question à l'API locale, avec les étapes de fiabilité : make ask Q="…" [AS=sarah|karim|ops]
-	@$(RELIABILITY) ask "$(Q)" $(if $(AS),--user $(AS)) $(if $(THREAD),--thread $(THREAD))
+	@$(RELIABILITY) ask "$(Q)" $(if $(filter-out as,$(AS)),--user $(AS)) $(if $(THREAD),--thread $(THREAD))
 
 chaos:                ## 16.5 Expérience de chaos : make chaos TARGET=orders|knowledge|refund|router KIND=slow|error|invalid|down [DELAY=40]
 	@$(RELIABILITY) chaos --target $(TARGET) --kind $(or $(KIND),error) --delay $(or $(DELAY),40)
