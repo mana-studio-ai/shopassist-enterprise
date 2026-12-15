@@ -1,12 +1,524 @@
 {
-  "title": "ShopAssist — Vue globale",
-  "uid": "shopassist-global",
-  "templating": { "list": [ { "name": "cloud", "type": "custom", "query": "all,aws,azure,gcp", "current": { "text": "all", "value": "all" } } ] },
-  "panels": [
-    { "type": "timeseries", "title": "Requêtes par cloud", "gridPos": { "x": 0, "y": 0, "w": 12, "h": 8 } },
-    { "type": "timeseries", "title": "Latence p95 par agent", "gridPos": { "x": 12, "y": 0, "w": 12, "h": 8 } },
-    { "type": "timeseries", "title": "Taux d'erreur par agent", "gridPos": { "x": 0, "y": 8, "w": 12, "h": 8 } },
-    { "type": "barchart", "title": "Coût par fonctionnalité (gen_ai.usage × prix)", "gridPos": { "x": 12, "y": 8, "w": 12, "h": 8 } },
-    { "type": "timeseries", "title": "Canary : score d'évaluation en ligne par version", "gridPos": { "x": 0, "y": 16, "w": 24, "h": 8 } }
+ "title": "ShopAssist — Vue globale",
+ "uid": "shopassist-global",
+ "schemaVersion": 39,
+ "time": {
+  "from": "now-1h",
+  "to": "now"
+ },
+ "refresh": "10s",
+ "timezone": "browser",
+ "templating": {
+  "list": [
+   {
+    "name": "cloud",
+    "label": "Cloud",
+    "type": "query",
+    "datasource": {
+     "type": "prometheus",
+     "uid": "prometheus"
+    },
+    "query": "label_values(shopassist_conversations, cloud_provider)",
+    "includeAll": true,
+    "allValue": ".*",
+    "multi": false,
+    "current": {
+     "text": "All",
+     "value": "$__all"
+    },
+    "refresh": 2
+   }
   ]
+ },
+ "panels": [
+  {
+   "type": "row",
+   "title": "SLO",
+   "gridPos": {
+    "x": 0,
+    "y": 0,
+    "w": 24,
+    "h": 1
+   },
+   "collapsed": false,
+   "panels": [],
+   "id": 1
+  },
+  {
+   "type": "stat",
+   "title": "Disponibilité (tours non dégradés, 1 h)",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 1,
+    "w": 6,
+    "h": 4
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percentunit",
+     "decimals": 3,
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "red",
+        "value": null
+       },
+       {
+        "color": "green",
+        "value": 0.995
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "1 - (sum(increase(shopassist_conversations{shopassist_outcome=\"dégradé\",cloud_provider=~\"$cloud\"}[1h])) or vector(0)) / sum(increase(shopassist_conversations{cloud_provider=~\"$cloud\"}[1h]))",
+     "instant": true
+    }
+   ],
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ]
+    },
+    "colorMode": "value",
+    "graphMode": "none"
+   },
+   "id": 2
+  },
+  {
+   "type": "stat",
+   "title": "Latence p95 de l'API (5 min)",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 6,
+    "y": 1,
+    "w": 6,
+    "h": 4
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "ms",
+     "decimals": 3,
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "green",
+        "value": null
+       },
+       {
+        "color": "red",
+        "value": 8000
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "histogram_quantile(0.95, sum by (le) (rate(traces_span_metrics_duration_bucket{service_name=\"shopassist-api\",span_kind=\"SPAN_KIND_SERVER\",cloud_provider=~\"$cloud\"}[5m])))",
+     "instant": true
+    }
+   ],
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ]
+    },
+    "colorMode": "value",
+    "graphMode": "none"
+   },
+   "id": 3
+  },
+  {
+   "type": "stat",
+   "title": "Coût par conversation (1 h)",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 1,
+    "w": 6,
+    "h": 4
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "currencyEUR",
+     "decimals": 3,
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "green",
+        "value": null
+       },
+       {
+        "color": "red",
+        "value": 0.04
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sum(increase(shopassist_cost{cloud_provider=~\"$cloud\"}[1h])) / sum(increase(shopassist_conversations{cloud_provider=~\"$cloud\"}[1h]))",
+     "instant": true
+    }
+   ],
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ]
+    },
+    "colorMode": "value",
+    "graphMode": "none"
+   },
+   "id": 4
+  },
+  {
+   "type": "stat",
+   "title": "Coût sur 10 min",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 18,
+    "y": 1,
+    "w": 6,
+    "h": 4
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "currencyEUR",
+     "decimals": 3,
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "green",
+        "value": null
+       },
+       {
+        "color": "red",
+        "value": 0.02
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sum(increase(shopassist_cost{cloud_provider=~\"$cloud\"}[10m]))",
+     "instant": true
+    }
+   ],
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ]
+    },
+    "colorMode": "value",
+    "graphMode": "none"
+   },
+   "id": 5
+  },
+  {
+   "type": "row",
+   "title": "Trafic et qualité",
+   "gridPos": {
+    "x": 0,
+    "y": 5,
+    "w": 24,
+    "h": 1
+   },
+   "collapsed": false,
+   "panels": [],
+   "id": 6
+  },
+  {
+   "type": "timeseries",
+   "title": "Conversations par minute, par résultat",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 6,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short"
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sum by (shopassist_outcome) (rate(shopassist_conversations{cloud_provider=~\"$cloud\"}[2m])) * 60",
+     "legendFormat": "{{shopassist_outcome}}"
+    }
+   ],
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    }
+   },
+   "id": 7
+  },
+  {
+   "type": "timeseries",
+   "title": "Latence p95 par composant",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 6,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "ms"
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "histogram_quantile(0.95, sum by (le, service_name) (rate(traces_span_metrics_duration_bucket{span_kind=\"SPAN_KIND_SERVER\",cloud_provider=~\"$cloud\"}[5m])))",
+     "legendFormat": "{{service_name}}"
+    }
+   ],
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    }
+   },
+   "id": 8
+  },
+  {
+   "type": "timeseries",
+   "title": "Appels d'agents par agent",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 14,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short"
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sum by (gen_ai_agent_name) (rate(traces_span_metrics_calls{gen_ai_operation_name=\"invoke_agent\",service_name=\"shopassist-api\",gen_ai_agent_name!=\"shopassist\",cloud_provider=~\"$cloud\"}[2m])) * 60",
+     "legendFormat": "{{gen_ai_agent_name}}"
+    }
+   ],
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    }
+   },
+   "id": 9
+  },
+  {
+   "type": "timeseries",
+   "title": "Taux d'erreur des appels d'agents",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 14,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percentunit"
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sum by (gen_ai_agent_name) (rate(traces_span_metrics_calls{gen_ai_operation_name=\"invoke_agent\",service_name=\"shopassist-api\",gen_ai_agent_name!=\"shopassist\",status_code=\"STATUS_CODE_ERROR\",cloud_provider=~\"$cloud\"}[5m])) / sum by (gen_ai_agent_name) (rate(traces_span_metrics_calls{gen_ai_operation_name=\"invoke_agent\",service_name=\"shopassist-api\",gen_ai_agent_name!=\"shopassist\",cloud_provider=~\"$cloud\"}[5m]))",
+     "legendFormat": "{{gen_ai_agent_name}}"
+    }
+   ],
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    }
+   },
+   "id": 10
+  },
+  {
+   "type": "row",
+   "title": "Coût",
+   "gridPos": {
+    "x": 0,
+    "y": 22,
+    "w": 24,
+    "h": 1
+   },
+   "collapsed": false,
+   "panels": [],
+   "id": 11
+  },
+  {
+   "type": "barchart",
+   "title": "Coût par fonctionnalité (€ par heure glissante)",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 23,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "currencyEUR"
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sum by (shopassist_feature) (increase(shopassist_cost{cloud_provider=~\"$cloud\"}[1h]))",
+     "legendFormat": "{{shopassist_feature}}",
+     "instant": true,
+     "format": "table"
+    }
+   ],
+   "options": {
+    "xField": "shopassist_feature",
+    "orientation": "horizontal",
+    "showValue": "always"
+   },
+   "id": 12,
+   "transformations": []
+  },
+  {
+   "type": "timeseries",
+   "title": "Tokens par modèle",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 23,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short"
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sum by (gen_ai_request_model, gen_ai_token_type) (increase(gen_ai_client_token_usage_sum{cloud_provider=~\"$cloud\"}[1h]))",
+     "legendFormat": "{{gen_ai_request_model}} {{gen_ai_token_type}}"
+    }
+   ],
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    }
+   },
+   "id": 13
+  }
+ ]
 }

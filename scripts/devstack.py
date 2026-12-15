@@ -1,13 +1,18 @@
 """Lance toute la pile locale sans Docker (un processus par composant, chacun dans son environnement).
 
-Utilisé par les tests de l'API, `make scenarios BACKEND=local` et `make dev`.
+Utilisé par les tests de l'API, `make scenarios BACKEND=local`, `make dev` et `make dev-naive`.
+
+Ports : 8100 (MCP) et 9001 à 9004 (agents) par défaut. Avec DEV_PORT_BASE=9010 : MCP sur 9110, agents
+sur 9011 à 9014 (utile si un port est déjà pris, ou pour faire tourner les versions stricte et naïve ensemble).
+Modèle : LLM_PROVIDER pour tous les composants, ou LLM_PROVIDER_<COMPOSANT> pour un seul (ex. LLM_PROVIDER_ORDERS).
 """
 from __future__ import annotations
 
+import argparse
 import os
+import signal
 import socket
 import subprocess
-import sys
 import time
 from pathlib import Path
 
@@ -21,6 +26,21 @@ COMPONENTS = {
     "refund": ("agents/refund-maf", "refund_agent.server"),
     "analyst": ("agents/analyst", "analyst_agent.server"),
 }
+
+DEFAULT_PORTS = {"mcp": 8100, "orders": 9001, "knowledge": 9002, "refund": 9003, "analyst": 9004}
+OFFSETS = {"mcp": 100, "orders": 1, "knowledge": 2, "refund": 3, "analyst": 4}
+
+
+def dev_ports(base: str | int | None = None) -> dict[str, int]:
+    """Ports de la pile : valeurs par défaut, ou décalées à partir de DEV_PORT_BASE."""
+    base = os.getenv("DEV_PORT_BASE", "") if base is None else base
+    if str(base).strip() == "":
+        return dict(DEFAULT_PORTS)
+    return {name: int(base) + offset for name, offset in OFFSETS.items()}
+
+
+def provider_for(name: str) -> str:
+    return os.getenv(f"LLM_PROVIDER_{name.upper()}") or os.getenv("LLM_PROVIDER", "fake")
 
 
 def free_port() -> int:
@@ -45,13 +65,23 @@ def start(catalog_path: Path, strict: bool = True, ports: dict | None = None) ->
     mcp_url = f"http://127.0.0.1:{ports['mcp']}/mcp"
     procs = []
     for name, (folder, module) in COMPONENTS.items():
-        env = {**os.environ, "PORT": str(ports[name]), "LLM_PROVIDER": os.getenv("LLM_PROVIDER", "fake"),
+        env = {**os.environ, "PORT": str(ports[name]), "LLM_PROVIDER": provider_for(name),
                "TOOLS_GATEWAY_URL": mcp_url, "PUBLIC_URL": f"http://127.0.0.1:{ports[name]}/",
                "STRICT_IDENTITY": "true" if strict else "false"}
         python = ROOT / folder / ".venv" / "bin" / "python"
         if not python.exists():
             raise SystemExit(f"Environnement manquant pour {folder} : lancez make install")
-        procs.append(subprocess.Popen([str(python), "-m", module], cwd=ROOT / folder, env=env,
+        cmd = [str(python), "-m", module]
+        if os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT"):      # module 13 : lanceur instrumenté (traces, métriques)
+            cmd = [str(python), "-m", "shopassist_domain.otel", module]
+            env.update({"OTEL_SERVICE_NAME": f"shopassist-{name}",
+                        # Agent Framework : spans gen_ai.* (contenu des messages inclus, masqué à l'export)
+                        "ENABLE_INSTRUMENTATION": "true", "ENABLE_SENSITIVE_DATA": "true",
+                        # Strands, ADK : conventions GenAI les plus récentes
+                        "OTEL_SEMCONV_STABILITY_OPT_IN": "gen_ai_latest_experimental",
+                        # spans internes du SDK A2A (files d'événements) : trop de bruit pour l'astreinte
+                        "OTEL_INSTRUMENTATION_A2A_SDK_ENABLED": "false"})
+        procs.append(subprocess.Popen(cmd, cwd=ROOT / folder, env=env,
                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
     for name in COMPONENTS:
         if name != "mcp":
@@ -67,11 +97,21 @@ def stop(procs: list[subprocess.Popen]) -> None:
         p.terminate()
 
 
+def _interrupt(*_) -> None:
+    raise KeyboardInterrupt
+
+
 if __name__ == "__main__":
-    path = ROOT / "config" / "agents.dev.yaml"
-    fixed = {"mcp": 8100, "orders": 9001, "knowledge": 9002, "refund": 9003, "analyst": 9004}
-    procs = start(path, strict="--naive" not in sys.argv, ports=fixed)
-    print(f"Pile locale démarrée. Catalogue : {path}. Ctrl+C pour arrêter.")
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--naive", action="store_true", help="version naïve, sans contrôle d'identité (module 1)")
+    parser.add_argument("--catalog", default=str(ROOT / "config" / "agents.dev.yaml"), help="catalogue à écrire")
+    args = parser.parse_args()
+    signal.signal(signal.SIGTERM, _interrupt)  # un kill arrête aussi les agents, comme Ctrl+C
+    path = Path(args.catalog).resolve()
+    ports = dev_ports()
+    procs = start(path, strict=not args.naive, ports=ports)
+    print(f"Pile locale démarrée ({'naïve' if args.naive else 'stricte'}). Ports : "
+          + ", ".join(f"{n} {p}" for n, p in ports.items()) + f". Catalogue : {path}. Ctrl+C pour arrêter.", flush=True)
     try:
         while True:
             time.sleep(1)

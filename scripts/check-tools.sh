@@ -13,4 +13,10 @@ check uv "uv --version" "https://docs.astral.sh/uv/"
 check node "node --version" "https://nodejs.org/"
 check agentcore "agentcore --version" "npm install -g @aws/agentcore"
 check azd "azd version" "https://aka.ms/azd-install"
+# Extensions az (containerapp, application-insights…) : l'Azure CLI installé par « uv tool » n'a pas pip.
+if command -v az >/dev/null 2>&1; then
+  AZ_PY=$(az --version 2>/dev/null | sed -n "s/^Python location '\(.*\)'$/\1/p")
+  if [ -n "$AZ_PY" ] && "$AZ_PY" -c "import pip" >/dev/null 2>&1; then ok "az-ext" "pip présent (extensions installables)"
+  else ko "az-ext" "pip absent du Python d'az : uv pip install --python \"\$(az --version | sed -n \"s/^Python location '\\(.*\\)'\$/\\1/p\")\" pip"; fi
+fi
 exit $FAIL

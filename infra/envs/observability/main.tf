@@ -1,5 +1,5 @@
-# Grafana managé (Azure Managed Grafana) pour le tableau de bord unifié des trois clouds (module 13.2).
-# Les sources CloudWatch et Google Cloud Monitoring sont provisionnées par scripts/grafana_provision.py.
+# Grafana managé (Azure Managed Grafana) pour le tableau de bord unifié des trois clouds (module 13.4).
+# Les sources CloudWatch et Google Cloud Monitoring s'ajoutent dans Grafana avec un rôle IAM et un compte de service (identités fédérées).
 
 provider "azurerm" {
   features {}

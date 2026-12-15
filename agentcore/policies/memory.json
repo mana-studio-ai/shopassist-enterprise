@@ -1,0 +1,11 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "LireEtEcrireLaMemoireDuProjet",
+      "Effect": "Allow",
+      "Action": ["bedrock-agentcore:CreateEvent", "bedrock-agentcore:RetrieveMemoryRecords", "bedrock-agentcore:ListMemoryRecords"],
+      "Resource": "arn:aws:bedrock-agentcore:*:*:memory/shopassist_memory-*"
+    }
+  ]
+}

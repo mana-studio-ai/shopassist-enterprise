@@ -1,6 +1,10 @@
-project     = "shopassist"
-region      = "eu-central-1"
-alert_email = "alertes@example.com"
-model_main  = "eu.anthropic.claude-sonnet-4-5-20250929-v1:0" # à remplacer par le profil eu. du modèle choisi
-model_small = "eu.amazon.nova-micro-v1:0"
-pii_action  = "ANONYMIZE"
+project             = "shopassist"
+environment         = "dev"
+region              = "eu-central-1"
+model_main          = "eu.amazon.nova-2-lite-v1:0"
+model_small         = "eu.amazon.nova-micro-v1:0"
+pii_action          = "ANONYMIZE"
+policy_mode         = "ENFORCE" # ou LOG_ONLY (module 5.2)
+evaluation_sampling = 20        # % des sessions évaluées en ligne (module 5.5)
+private_network     = false     # true : VPC privé et endpoints (environ 4 €/jour, module 5.3)
+test_password       = "…"         # TEST_PASSWORD du .env (clients de test sarah, karim, ops) ; jamais commité

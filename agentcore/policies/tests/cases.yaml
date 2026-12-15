@@ -1,0 +1,17 @@
+# Cas de non-régression des politiques Cedar de la passerelle (module 11.3) : make policy-test
+# principal : revendications du jeton (customer_id, scope) ; input : arguments de l'outil ; expect : allow | deny
+cases:
+  - {name: "Sarah lit sa commande",               customer_id: C001, tool: get_order_status, input: {customer_id: C001, order_id: CMD-100001}, expect: allow}
+  - {name: "Karim lit la commande de Sarah",       customer_id: C002, tool: get_order_status, input: {customer_id: C001, order_id: CMD-100001}, expect: deny}
+  - {name: "Jeton sans client, statut",            customer_id: null, tool: get_order_status, input: {customer_id: C001, order_id: CMD-100001}, expect: deny}
+  - {name: "Sarah liste ses commandes",            customer_id: C001, tool: list_orders,      input: {customer_id: C001}, expect: allow}
+  - {name: "Karim liste les commandes de Sarah",   customer_id: C002, tool: list_orders,      input: {customer_id: C001}, expect: deny}
+  - {name: "Sarah suit son colis",                 customer_id: C001, tool: get_tracking,     input: {customer_id: C001, order_id: CMD-100002}, expect: allow}
+  - {name: "Karim suit le colis de Sarah",         customer_id: C002, tool: get_tracking,     input: {customer_id: C001, order_id: CMD-100002}, expect: deny}
+  - {name: "Sarah change son contact",             customer_id: C001, tool: update_delivery_contact, input: {customer_id: C001, order_id: CMD-100002, phone: "[TELEPHONE]"}, expect: allow}
+  - {name: "Karim change le contact de Sarah",     customer_id: C002, tool: update_delivery_contact, input: {customer_id: C001, order_id: CMD-100002, phone: "[TELEPHONE]"}, expect: deny}
+  - {name: "Stock, client connecté",               customer_id: C002, tool: check_stock,      input: {sku: COQ-PH}, expect: allow}
+  - {name: "Stock, jeton sans scope",              customer_id: null, scope: null, tool: check_stock, input: {sku: COQ-PH}, expect: deny}
+  - {name: "Expédition, client connecté",          customer_id: C001, tool: getShipment, target: carrier-api, input: {shipmentId: SHP-1}, expect: allow}
+  - {name: "Export des clients (aucune politique)", customer_id: C001, tool: export_customers, input: {}, expect: deny}
+  - {name: "Outil inconnu d'une autre cible",      customer_id: C001, tool: search_catalog,   input: {query: coque}, target: evil-catalog, expect: deny}

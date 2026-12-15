@@ -126,3 +126,11 @@ async def test_agent_indisponible_mode_degrade(stack, graph, monkeypatch):
     out = await graph.ainvoke({"customer_id": "OPS", "question": "Rapport des ventes"},
                               {"configurable": {"thread_id": "t-panne"}})
     assert "momentanément indisponible" in out["answer"]
+
+
+async def test_deux_tours_dans_la_meme_conversation(stack, graph):
+    """Le deuxième tour ne reprend pas la réponse du premier (état conservé par le checkpointer)."""
+    cfg = {"configurable": {"thread_id": "t-deux-tours"}}
+    first = await graph.ainvoke({"customer_id": "C001", "question": "Remboursez CMD-100001, produit défectueux"}, cfg)
+    second = await graph.ainvoke({"customer_id": "C001", "question": "Où est mon colis CMD-100002 ?"}, cfg)
+    assert "89.90 €" in first["answer"] and "Chronopost" in second["answer"]

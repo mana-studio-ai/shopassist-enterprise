@@ -1,0 +1,17 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "LireLeSecretDuClientAgents",
+      "Effect": "Allow",
+      "Action": ["secretsmanager:GetSecretValue"],
+      "Resource": "arn:aws:secretsmanager:*:*:secret:shopassist/gateway-agents-client-*"
+    },
+    {
+      "Sid": "TrouverLaPasserelleParSonNom",
+      "Effect": "Allow",
+      "Action": ["bedrock-agentcore:ListGateways", "bedrock-agentcore:GetGateway"],
+      "Resource": "*"
+    }
+  ]
+}

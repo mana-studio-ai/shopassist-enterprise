@@ -2,3 +2,17 @@
 models:
   main:  { in: 2.80, out: 14.00, cache_factor: 0.10 }
   small: { in: 0.10, out: 0.40, cache_factor: 0.25 }
+
+# Prix par identifiant de modèle, utilisés pour le coût de chaque tour (champ cost_eur de l'API).
+# Bedrock eu-central-1, à la demande, par million de tokens, relevés le 18/11/2026 avec l'API AWS Pricing
+# (aws pricing get-products --service-code AmazonBedrock), convertis en euros au taux usd_eur.
+usd_eur: 0.86
+by_model:
+  eu.amazon.nova-2-lite-v1:0: { in_usd: 0.429, out_usd: 3.597 }
+  eu.amazon.nova-micro-v1:0:  { in_usd: 0.046, out_usd: 0.184 }
+  eu.amazon.nova-pro-v1:0:    { in_usd: 1.05, out_usd: 4.20 }      # relevé le 14/12/2026 (API AWS Pricing)
+  # Azure Foundry, Data Zone Standard UE (swedencentral), par million de tokens, relevés le 20/11/2026 avec l'API
+  # Retail Prices (prices.azure.com, compteurs « 5.5 ShortCo inp/opt Dz » et « 5.4 mini Inp/Opt Dz »).
+  # La clé est le nom du déploiement, renvoyé comme modèle par l'API OpenAI v1 de Foundry.
+  chat-main-eu:  { in_usd: 5.50, out_usd: 33.00 }
+  chat-small-eu: { in_usd: 0.825, out_usd: 4.95 }

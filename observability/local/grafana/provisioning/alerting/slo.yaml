@@ -1,0 +1,86 @@
+# Module 13.6 : SLO, alertes et astreinte (provisionnés au démarrage de Grafana).
+apiVersion: 1
+contactPoints:
+  - orgId: 1
+    name: astreinte
+    receivers:
+      - uid: astreinte-webhook
+        type: webhook
+        settings: { url: "http://alertes:9095/alertes" }
+policies:
+  - orgId: 1
+    receiver: astreinte
+    group_by: [alertname]
+    group_wait: 5s
+    group_interval: 30s
+    repeat_interval: 1h
+groups:
+  - orgId: 1
+    name: slo-shopassist
+    folder: ShopAssist
+    interval: 10s
+    rules:
+      - uid: cout-anormal
+        title: "Coût anormal : plus de 0,02 € en 10 minutes"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 1800, to: 0 }
+            datasourceUid: prometheus
+            model: { refId: A, instant: true, expr: 'sum(increase(shopassist_cost[10m]))' }
+          - refId: C
+            datasourceUid: __expr__
+            model: { refId: C, type: threshold, expression: A, conditions: [{ evaluator: { type: gt, params: [0.02] } }] }
+        for: 0s
+        noDataState: OK
+        execErrState: Error
+        labels: { severity: page }
+        annotations: { summary: "Le coût des modèles dépasse le budget de 10 minutes. Vérifier la fonctionnalité en cause dans le tableau de bord (Coût par fonctionnalité)." }
+      - uid: latence-p95
+        title: "Latence p95 de l'API au-dessus de 8 s"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 1800, to: 0 }
+            datasourceUid: prometheus
+            model: { refId: A, instant: true, expr: 'histogram_quantile(0.95, sum by (le) (rate(traces_span_metrics_duration_bucket{service_name="shopassist-api",span_kind="SPAN_KIND_SERVER"}[5m]))) / 1000' }
+          - refId: C
+            datasourceUid: __expr__
+            model: { refId: C, type: threshold, expression: A, conditions: [{ evaluator: { type: gt, params: [8] } }] }
+        for: 2m
+        noDataState: OK
+        execErrState: Error
+        labels: { severity: page }
+        annotations: { summary: "Le SLO de latence est menacé. Ouvrir une trace lente dans Jaeger pour trouver l'étape en cause." }
+      - uid: disponibilite
+        title: "Disponibilité sous 99,5 % (tours dégradés)"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 1800, to: 0 }
+            datasourceUid: prometheus
+            model: { refId: A, instant: true, expr: '1 - (sum(increase(shopassist_conversations{shopassist_outcome="dégradé"}[30m])) or vector(0)) / sum(increase(shopassist_conversations[30m]))' }
+          - refId: C
+            datasourceUid: __expr__
+            model: { refId: C, type: threshold, expression: A, conditions: [{ evaluator: { type: lt, params: [0.995] } }] }
+        for: 5m
+        noDataState: OK
+        execErrState: Error
+        labels: { severity: page }
+        annotations: { summary: "Trop de réponses dégradées : un agent est indisponible ou son disjoncteur est ouvert." }
+      - uid: erreurs-agents
+        title: "Taux d'erreur d'un agent au-dessus de 5 %"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 1800, to: 0 }
+            datasourceUid: prometheus
+            model: { refId: A, instant: true, expr: 'sum by (gen_ai_agent_name) (rate(traces_span_metrics_calls{gen_ai_operation_name="invoke_agent",service_name="shopassist-api",gen_ai_agent_name!="shopassist",status_code="STATUS_CODE_ERROR"}[5m])) / sum by (gen_ai_agent_name) (rate(traces_span_metrics_calls{gen_ai_operation_name="invoke_agent",service_name="shopassist-api",gen_ai_agent_name!="shopassist"}[5m]))' }
+          - refId: C
+            datasourceUid: __expr__
+            model: { refId: C, type: threshold, expression: A, conditions: [{ evaluator: { type: gt, params: [0.05] } }] }
+        for: 5m
+        noDataState: OK
+        execErrState: Error
+        labels: { severity: ticket }
+        annotations: { summary: "Un agent échoue plus souvent que prévu : consulter ses traces en erreur." }

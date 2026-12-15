@@ -4,13 +4,14 @@ on:
 permissions: { id-token: write, contents: read, actions: read }
 jobs:
   apply:
-    if: vars.CLOUD_READY == 'true'   # à activer au module 14.1 (variable du dépôt)
+    concurrency: { group: terraform-state-aws, cancel-in-progress: false }   # un seul apply à la fois sur le state
+    if: vars.CLOUD_READY == 'true'   # à activer au module 15.1 (variable du dépôt)
     name: apply-${{ matrix.env }}
     runs-on: ubuntu-latest
     environment: production          # approbation humaine requise
     strategy:
       max-parallel: 1
-      matrix: { env: [aws, azure, gcp] }
+      matrix: { env: "${{ fromJSON(vars.PLAN_ENVS || '[\"aws\", \"azure\", \"gcp\"]') }}" }
     steps:
       - uses: actions/checkout@v7
       - uses: hashicorp/setup-terraform@v4
@@ -30,5 +31,8 @@ jobs:
         working-directory: infra/envs/${{ matrix.env }}
         run: |
           echo '${{ vars[format('BACKEND_HCL_{0}', matrix.env)] }}' > backend.hcl
+          if grep -q "No changes" "$GITHUB_WORKSPACE/plan/summary.txt" 2>/dev/null; then
+            echo "Plan relu sans changement : rien à appliquer"; exit 0
+          fi
           terraform init -backend-config=backend.hcl -input=false
           terraform apply -input=false "$GITHUB_WORKSPACE/plan/plan.tfplan"

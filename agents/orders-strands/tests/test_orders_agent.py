@@ -54,6 +54,9 @@ def test_agent_card(agent_url):
     assert card["name"] == "Agent Commandes"
     assert card["protocolVersion"].startswith("0.3")
     assert {s["name"] for s in card["skills"]} >= {"get_order_status", "get_tracking"}
+    assert card["capabilities"]["streaming"] is True
+    assert card["securitySchemes"]["customerId"] == {"type": "apiKey", "in": "header", "name": "x-customer-id",
+                                                      "description": "Identifiant du client authentifié (développement local)."}
 
 
 def test_suivi_de_sa_commande(agent_url):
@@ -64,3 +67,71 @@ def test_suivi_de_sa_commande(agent_url):
 def test_commande_d_un_autre_client_refusee(agent_url):
     out = _send(agent_url, "Statut de la commande CMD-100003 du client C002", "C001")
     assert "refusé" in out, out
+
+
+def test_outils_prefixes_derriere_la_passerelle(monkeypatch):
+    from orders_agent import tools
+    monkeypatch.setattr(tools, "MCP_URL", "agentcore-gateway://shopassist-gateway")
+    assert tools.tool_name("get_tracking") == "orders-tools___get_tracking"
+    monkeypatch.setattr(tools, "MCP_URL", "http://localhost:8100/mcp")
+    assert tools.tool_name("get_tracking") == "get_tracking"
+
+
+def test_passerelle_avec_le_jeton_du_client(monkeypatch):
+    """Module 5.1 : le jeton du client propagé par l'orchestrateur est présenté à la passerelle (Policy)."""
+    from orders_agent import tools
+    from shopassist_domain import agentcore
+    monkeypatch.setattr(tools, "MCP_URL", "agentcore-gateway://shopassist-gateway")
+    monkeypatch.setattr(agentcore, "resolve_gateway", lambda url: "https://passerelle.example/mcp")
+    monkeypatch.setattr(agentcore, "gateway_token", lambda: "jeton-de-service")
+    reset = agentcore.user_token.set("jeton-de-sarah")
+    try:
+        _, http = tools.mcp_client()
+        assert http.headers["authorization"] == "Bearer jeton-de-sarah"
+    finally:
+        agentcore.user_token.reset(reset)
+    _, http = tools.mcp_client()
+    assert http.headers["authorization"] == "Bearer jeton-de-service"
+
+
+def test_refus_policy_dans_la_trace(monkeypatch):
+    """Module 5.2 : un refus de Policy (AuthorizeActionException) est noté dans l'appel d'outil."""
+    import asyncio
+    from orders_agent import tools
+
+    async def denied(name, args):
+        return {"result": "AuthorizeActionException - Tool Execution Denied: Tool call not allowed due to policy"}
+    monkeypatch.setattr(tools, "_call_mcp", denied)
+    calls = tools.tool_calls.set([])
+    try:
+        out = asyncio.run(tools._call("get_order_status", {"customer_id": "C002", "order_id": "CMD-100003"}))
+        record = tools.tool_calls.get()[0]
+    finally:
+        tools.tool_calls.reset(calls)
+    assert record["policy"] == "deny" and "refusé" in out["error"]
+
+
+def test_refus_policy_en_erreur_jsonrpc_et_refus_du_serveur_mcp(monkeypatch):
+    """ENFORCE : la passerelle répond par une erreur JSON-RPC (dans un ExceptionGroup) ; le serveur MCP, lui,
+    renvoie une erreur d'identité. Les deux refus sont distingués dans la trace."""
+    import asyncio
+    from orders_agent import tools
+    monkeypatch.setattr(tools, "MCP_URL", "agentcore-gateway://shopassist-gateway")
+
+    async def enforce(name, args):
+        raise ExceptionGroup("unhandled errors in a TaskGroup", [RuntimeError(
+            "Tool Execution Denied: Tool call not allowed due to policy enforcement [No policy applies]")])
+
+    async def mcp_refuse(name, args):
+        return {"error": "Accès refusé : ce client n'est pas le client authentifié."}
+
+    for fake, key in ((enforce, "policy"), (mcp_refuse, "refused_by")):
+        monkeypatch.setattr(tools, "_call_mcp", fake)
+        calls = tools.tool_calls.set([])
+        try:
+            out = asyncio.run(tools._call("get_order_status", {"customer_id": "C002", "order_id": "CMD-100003"}))
+            record = tools.tool_calls.get()[0]
+        finally:
+            tools.tool_calls.reset(calls)
+        assert key in record and "que les commandes du compte" in out["error"]
+    assert record["refused_by"] == "mcp"

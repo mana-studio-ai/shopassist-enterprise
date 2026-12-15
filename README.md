@@ -26,8 +26,11 @@ Repo fourni de la formation « Agents IA en production : AWS, Azure, GCP et Terr
 ```bash
 cp .env.example .env          # choisir LLM_PROVIDER : bedrock, foundry ou gemini
 docker compose up -d --build
+docker compose ps             # tous les services en « healthy »
 open http://localhost:3000    # ShopAssist Console
 ```
+
+Ports par défaut : MCP 8100, agents 9001 à 9004 (Commandes, Connaissance, Remboursement, Analyste), API 8080, Console 3000, Jaeger 16686. Un port déjà pris se change dans `.env` (`ORDERS_PORT=9011`, `MCP_PORT=8110`…). Avec `LLM_PROVIDER=bedrock`, les conteneurs utilisent la session SSO du poste (`aws sso login --profile formation`, dossier `~/.aws` monté en lecture-écriture pour le rafraîchissement du jeton SSO).
 
 ## Commandes utiles
 
@@ -35,6 +38,8 @@ open http://localhost:3000    # ShopAssist Console
 make help               # toutes les commandes, avec leur description
 make install && make test   # environnements Python et tests (sans cloud, modèles factices)
 make dev                # pile locale sans Docker (ports 8100, 9001 à 9004), puis make api-dev (8080)
+                        # port déjà pris ? DEV_PORT_BASE=9010 make dev : MCP 9110, agents 9011 à 9014
+make dev-naive          # version naïve du module 1 (Nova 2 Lite, ports 9120, 9021 à 9024), puis make api-dev-naive (8081)
 make scenarios          # les 6 scénarios de recette
 make eval               # suite d'évaluation et portes de qualité
 make redteam-local      # campagne prompt-injection-v3 (40 attaques)
@@ -42,12 +47,22 @@ make redteam-local      # campagne prompt-injection-v3 (40 attaques)
 
 Les commandes cloud (`aws-*`, `azure-*`, `gcp-*`, `mc-*`, exploitation, FinOps) sont dans `cloud.mk`.
 
+## Terraform (module 3)
+
+```bash
+make bootstrap-state CLOUD=aws     # backend de state : bucket S3, puis CLOUD=azure et CLOUD=gcp
+make infra-check                   # fmt, validate, tflint et checkov sur tout infra/ (Checkov en rapport)
+make infra-check ENV=sandbox       # un seul environnement : un contrôle Checkov en échec fait échouer la cible
+```
+
+Sur un abonnement Azure neuf, `make bootstrap-state CLOUD=azure` enregistre d'abord le fournisseur `Microsoft.Storage` (`az provider register --namespace Microsoft.Storage --wait`), sans quoi la création du compte de stockage échoue avec `SubscriptionNotFound`. L'opération est gratuite, et sans effet si le fournisseur est déjà enregistré.
+
 ## Organisation du dépôt
 
 | Dossier | Contenu |
 |---|---|
 | `infra/modules`, `infra/envs` | Modules Terraform par cloud ; environnements `aws`, `azure`, `gcp`, `multicloud`, `cicd`, `observability` |
-| `infra/aws-agents`, `infra/azure-agents` | Projets de la CLI AgentCore et d'azd (déploiement manuel des modules 4 et 6) |
+| `infra/aws-agents`, `azure.yaml` + `infra/azure-agents` | Projets de la CLI AgentCore et d’azd (déploiement manuel des modules 4 et 6 ; azure.yaml à la racine, l’extension refuse les chemins en « .. ») |
 | `config` | Catalogues d'agents par backend, URL des API, registre de gouvernance, prix |
 | `evals` | Jeux de données versionnés, seuils, juges, rapports |
 | `security` | Campagnes d'attaques, configuration promptfoo, empreintes des outils MCP |

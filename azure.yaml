@@ -1,0 +1,158 @@
+# Hosted agents Foundry de ShopAssist (module 6.4), format à fichier unique de l'extension azd azure.ai.agents
+# (≥ 1.0.0-beta.20, azd ≥ 1.37 ; relevé le 20/11/2026 avec azure.ai.agents 1.2.0). Les anciens agent.yaml sont abandonnés.
+#
+#   make azure-agents-env      # une fois : environnement azd relié au projet Foundry existant (.azure/, non versionné)
+#   azd up                     # depuis la racine du dépôt
+#
+# Emplacement : à la racine, car l'extension refuse tout chemin relatif contenant « .. » (azd 1.38, relevé le 20/11/2026).
+# Chaque service a donc project: . et des chemins Dockerfile/contexte relatifs à la racine ; Dockerfile.orchestrator et
+# les fichiers propres à azd restent dans infra/azure-agents (infra.path), séparés des modules Terraform d'infra/.
+#
+# Règles de la plateforme : port 8088, GET /readiness ; PORT et les préfixes FOUNDRY_ et AGENT_ sont réservés (refusés
+# dans env, erreur 400 invalid_payload) : le port 8088 est donc fixé à la construction de l'image (buildArgs PORT=8088)
+# Versions de protocole (20/11/2026) : invocations 2.0.0 (valeur générée par azd ai agent init) ; a2a 1.0.0, seule
+# version acceptée par Foundry (2.0.0 → 400 « Unsupported a2a protocol version »). L'agent Commandes (Strands) sert
+# une carte A2A 0.3.0 : ses requêtes 1.0 sont traduites dans le conteneur (shopassist_domain.a2a_compat).
+# Passerelle A2A (relevé le 20/11/2026) : A2A 1.0 seulement (0.3 → -32099 HostedAgentNotSupported) ; appelle POST /a2a
+# dans le conteneur ; ne sert la carte que si « responses » est aussi activé ; ne relaie aucun en-tête x-client-* :
+# le client voyage dans les métadonnées du message (customer_id).
+# (FOUNDRY_PROJECT_ENDPOINT est injecté), seuls les en-têtes x-client-* traversent la passerelle. Chaque agent reçoit
+# sa propre identité Entra ; les appels aux modèles du projet ne demandent aucun rôle supplémentaire.
+name: shopassist-agents
+
+infra:
+  provider: microsoft.foundry
+  path: infra/azure-agents
+
+services:
+  ai-project:
+    host: azure.ai.project
+    endpoint: ${FOUNDRY_PROJECT_ENDPOINT}     # projet shopassist-dev existant (déploiements créés en 6.1)
+
+  orchestrator:
+    host: azure.ai.agent
+    kind: hosted
+    name: orchestrator
+    description: Orchestrateur LangGraph de ShopAssist (routage, validation humaine, appels A2A)
+    project: .
+    language: docker
+    docker: { path: infra/azure-agents/Dockerfile.orchestrator, context: . }
+    uses: [ai-project]
+    protocols:
+      - protocol: invocations
+        version: 2.0.0
+      - protocol: responses     # playground du portail (POST /responses)
+        version: 2.0.0
+    agentEndpoint:
+      protocols: [invocations, responses]
+    env:
+      <<: &common
+        CLOUD: azure
+        LLM_PROVIDER: foundry
+        CHAT_MAIN_DEPLOYMENT: chat-main-eu
+        CHAT_SMALL_DEPLOYMENT: chat-small-eu
+      PLAYGROUND_CUSTOMER_ID: C001   # playground du portail : client de démonstration (Sarah Martin), formation seulement
+      MEMORY_STORE_NAME: ${MEMORY_STORE_NAME}   # 6.6 : écrit par make azure-memory (vide avant : pas de mémoire)
+    container: { resources: { cpu: "0.5", memory: 1Gi } }
+
+  orders:
+    host: azure.ai.agent
+    kind: hosted
+    name: orders
+    description: Agent Commandes (Strands) - statut des commandes, suivi des colis, stock
+    project: .
+    language: docker
+    docker: { path: agents/orders-strands/Dockerfile, context: ., buildArgs: ["PORT=8088"] }
+    uses: [ai-project]
+    protocols:
+      - protocol: a2a
+        version: 1.0.0
+      - protocol: responses     # exigé par la passerelle pour servir la carte A2A (agent-card.json)
+        version: 2.0.0
+    agentEndpoint:
+      protocols: [a2a, responses]
+    agentCard:
+      description: Statut des commandes, suivi des colis et stock des produits.
+      skills:
+        - { id: orders, name: Commandes, description: Statut d'une commande, suivi d'un colis, stock d'un produit }
+    env:
+      <<: *common
+      EMBEDDED_MCP: "true"        # 6.4 : MCP Commandes dans le conteneur, tant que la toolbox n'existe pas
+      TOOLS_GATEWAY_URL: ${TOOLBOX_SHOPASSIST_TOOLS_MCP_ENDPOINT}   # 6.5 : écrit par make azure-toolbox
+    container: { resources: { cpu: "0.5", memory: 1Gi } }
+
+  knowledge:
+    host: azure.ai.agent
+    kind: hosted
+    name: knowledge
+    description: Agent Connaissance (Google ADK) - politiques et fiches produits, avec citations
+    project: .
+    language: docker
+    docker: { path: agents/knowledge-adk/Dockerfile, context: ., buildArgs: ["PORT=8088"] }
+    uses: [ai-project]
+    protocols:
+      - protocol: a2a
+        version: 1.0.0
+      - protocol: responses     # exigé par la passerelle pour servir la carte A2A (agent-card.json)
+        version: 2.0.0
+    agentEndpoint:
+      protocols: [a2a, responses]
+    agentCard:
+      description: Politiques de la boutique (retours, livraison, garantie) et fiches produits, avec sources.
+      skills:
+        - { id: knowledge, name: Connaissances, description: Répond à partir de la base Foundry IQ en citant ses sources }
+    env:
+      <<: *common
+      KNOWLEDGE_BACKEND: foundry-iq
+      SEARCH_ENDPOINT: ${SEARCH_ENDPOINT}
+      KNOWLEDGE_BASE_NAME: shopassist-kb
+    container: { resources: { cpu: "0.5", memory: 1Gi } }
+
+  refund:
+    host: azure.ai.agent
+    kind: hosted
+    name: refund
+    description: Agent Remboursement (Agent Framework) - instruction des demandes et règles métier
+    project: .
+    language: docker
+    docker: { path: agents/refund-maf/Dockerfile, context: ., buildArgs: ["EXTRAS=observability,foundry", "PORT=8088"] }
+    uses: [ai-project]
+    protocols:
+      - protocol: a2a
+        version: 1.0.0
+      - protocol: responses     # exigé par la passerelle pour servir la carte A2A (agent-card.json)
+        version: 2.0.0
+    agentEndpoint:
+      protocols: [a2a, responses]
+    agentCard:
+      description: Instruit les demandes de remboursement et applique les règles métier.
+      skills:
+        - { id: refund, name: Remboursement, description: Évalue une demande de remboursement selon la politique }
+    env:
+      <<: *common
+      EMBEDDED_MCP: "true"        # 6.4 : MCP Commandes dans le conteneur, tant que la toolbox n'existe pas
+      TOOLS_GATEWAY_URL: ${TOOLBOX_SHOPASSIST_TOOLS_MCP_ENDPOINT}   # 6.5 : écrit par make azure-toolbox
+    container: { resources: { cpu: "0.5", memory: 1Gi } }
+
+  analyst:
+    host: azure.ai.agent
+    kind: hosted
+    name: analyst
+    description: Agent Analyste (LangGraph) - rapports pour les opérateurs, calcul en bac à sable
+    project: .
+    language: docker
+    docker: { path: agents/analyst/Dockerfile, context: ., buildArgs: ["PORT=8088"] }
+    uses: [ai-project]
+    protocols:
+      - protocol: a2a
+        version: 1.0.0
+      - protocol: responses     # exigé par la passerelle pour servir la carte A2A (agent-card.json)
+        version: 2.0.0
+    agentEndpoint:
+      protocols: [a2a, responses]
+    agentCard:
+      description: Rapports et statistiques pour les opérateurs, calculés en bac à sable.
+      skills:
+        - { id: analyst, name: Analyse, description: Retards par transporteur, chiffre d'affaires par produit }
+    env: *common
+    container: { resources: { cpu: "0.25", memory: 0.5Gi } }

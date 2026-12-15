@@ -19,13 +19,14 @@ jobs:
       - uses: actions/upload-artifact@v7
         with: { name: checks, path: "tflint.txt\ncheckov.txt" }
   plan:
-    if: vars.CLOUD_READY == 'true'   # à activer au module 14.1 (variable du dépôt)
+    if: vars.CLOUD_READY == 'true'   # à activer au module 15.1 (variable du dépôt)
     needs: check
     runs-on: ubuntu-latest
-    environment: production
-    strategy: { matrix: { env: [aws, azure, gcp] } }
+    environment: staging            # plan en lecture : identité de la préproduction (branches de PR)
+    strategy: { matrix: { env: "${{ fromJSON(vars.PLAN_ENVS || '[\"aws\", \"azure\", \"gcp\"]') }}" } }
     steps:
       - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.3.3
       - uses: hashicorp/setup-terraform@v4
         with: { terraform_version: 1.17.2, terraform_wrapper: false }
       - uses: aws-actions/configure-aws-credentials@v6
@@ -36,18 +37,22 @@ jobs:
       - uses: google-github-actions/auth@v3
         if: matrix.env == 'gcp'
         with: { workload_identity_provider: "${{ vars.GCP_WIF_PROVIDER }}", service_account: "${{ vars.GCP_SERVICE_ACCOUNT }}" }
+      - if: matrix.env == 'aws'
+        run: scripts/ci/aws_prepare.sh          # mot de passe de test (Secrets Manager) et modèle du manifeste
+        env: { BACKEND_HCL: "${{ vars.BACKEND_HCL_AWS }}" }
       - name: plan
         working-directory: infra/envs/${{ matrix.env }}
+        env: { TF_VAR_model_small: "${{ vars.MODEL_SMALL_AWS }}", TF_VAR_staging: "true" }
         run: |
           echo '${{ vars[format('BACKEND_HCL_{0}', matrix.env)] }}' > backend.hcl
           terraform init -backend-config=backend.hcl -input=false
-          terraform plan -out plan.tfplan -input=false -no-color
+          terraform plan -out plan.tfplan -input=false -no-color -var image_tag="$(cd ../../.. && api/.venv/bin/python scripts/ops.py stages --tag production)" -var image_tag_staging="$(cd ../../.. && api/.venv/bin/python scripts/ops.py stages --tag staging)"
           terraform show -json plan.tfplan > plan.json
-          terraform show -no-color plan.tfplan | grep -E '^Plan:|No changes' > summary.txt || true
+          terraform show -no-color plan.tfplan | grep -E '^  # .* (will|must) be|^Plan:|No changes' | sed 's/^  # //' > summary.txt || true
       - uses: actions/upload-artifact@v7
         with: { name: "plan-${{ matrix.env }}", path: "infra/envs/${{ matrix.env }}/plan.*\ninfra/envs/${{ matrix.env }}/summary.txt" }
   policy:
-    if: vars.CLOUD_READY == 'true'   # à activer au module 14.1 (variable du dépôt)
+    if: vars.CLOUD_READY == 'true'   # à activer au module 15.1 (variable du dépôt)
     needs: plan
     runs-on: ubuntu-latest
     steps:
@@ -56,9 +61,13 @@ jobs:
         with: { pattern: "plan-*" }
       - uses: open-policy-agent/setup-opa@v2.4.0
       - run: curl -sL https://github.com/open-policy-agent/conftest/releases/download/v0.71.1/conftest_0.71.1_Linux_x86_64.tar.gz | tar xz conftest
-      - run: for p in plan-*/plan.json; do echo "→ $p"; ./conftest test "$p" -p policies/terraform --all-namespaces || exit 1; done
+      - name: Politiques OPA sur le plan JSON
+        run: |
+          plans=$(find . -name plan.json -not -path "./infra/*")      # un artefact seul est extrait à la racine
+          test -n "$plans" || { echo "aucun plan"; exit 1; }
+          for p in $plans; do echo "→ $p"; ./conftest test "$p" -p policies/terraform --all-namespaces || exit 1; done
   comment:
-    if: vars.CLOUD_READY == 'true'   # à activer au module 14.1 (variable du dépôt)
+    if: vars.CLOUD_READY == 'true'   # à activer au module 15.1 (variable du dépôt)
     needs: plan
     runs-on: ubuntu-latest
     steps:
@@ -66,12 +75,14 @@ jobs:
         with: { pattern: "plan-*" }
       - name: Résumé du plan sur la PR
         uses: actions/github-script@v9
+        env: { PLAN_ENVS: "${{ vars.PLAN_ENVS }}" }
         with:
           script: |
             const fs = require('fs');
-            const body = ['aws', 'azure', 'gcp'].map(e => {
-              const f = `plan-${e}/summary.txt`;
-              return `**${e}** : ${fs.existsSync(f) ? fs.readFileSync(f, 'utf8').trim() : 'pas de plan'}`;
+            const envs = JSON.parse(process.env.PLAN_ENVS || '["aws", "azure", "gcp"]');
+            const body = envs.map(e => {
+              const f = fs.existsSync(`plan-${e}/summary.txt`) ? `plan-${e}/summary.txt` : 'summary.txt';
+              return `**${e}**\n\`\`\`\n${fs.existsSync(f) ? fs.readFileSync(f, 'utf8').trim() : 'pas de plan'}\n\`\`\``;
             }).join('\n');
             await github.rest.issues.createComment({ ...context.repo, issue_number: context.issue.number,
               body: `### Plan Terraform\n${body}\n\nChecks tflint et Checkov : voir l'artefact \`checks\`.` });

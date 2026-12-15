@@ -57,7 +57,23 @@ resource "aws_bedrock_guardrail" "this" {
   }
 }
 
+# Suppression fiable (vidéo 5.7) : dès DeleteGuardrail, Bedrock retire ses autorisations sur la clé KMS, et un
+# GetGuardrail sur le garde-fou en cours de suppression répond 403 au lieu de 404. Le provider (6.73) s'arrête sur ce
+# 403. Au destroy, cette ressource supprime donc le garde-fou elle-même et attend le 404 ; le provider trouve ensuite
+# un garde-fou absent et termine sans erreur. Ordre : version, puis cette ressource, puis le garde-fou.
+resource "terraform_data" "suppression" {
+  input = { id = aws_bedrock_guardrail.this.guardrail_id, region = data.aws_region.current.region }
+
+  provisioner "local-exec" {
+    when    = destroy
+    command = "${path.module}/supprimer.sh ${self.input.id} ${self.input.region}"
+  }
+}
+
 resource "aws_bedrock_guardrail_version" "this" {
   guardrail_arn = aws_bedrock_guardrail.this.guardrail_arn
   description   = "Version figée utilisée par les agents"
+  depends_on    = [terraform_data.suppression]
 }
+
+data "aws_region" "current" {}
