@@ -1,46 +1,89 @@
 # Pile locale complète : docker compose up -d --build, puis http://localhost:3000
+# Ports publiés : valeurs du cours par défaut, à changer dans .env si l'un d'eux est déjà pris (ex. ORDERS_PORT=9011).
+# Modèles : LLM_PROVIDER=bedrock (Nova 2 Lite pour les agents, Nova Micro pour le routage) avec la session SSO
+# du poste (~/.aws monté en lecture-écriture, profil AWS_PROFILE) ; fake pour une pile sans cloud.
 x-agent-env: &agent-env
   LLM_PROVIDER: ${LLM_PROVIDER:-fake}
   TOOLS_GATEWAY_URL: http://mcp:8100/mcp
   STRICT_IDENTITY: ${STRICT_IDENTITY:-true}
   AWS_PROFILE: ${AWS_PROFILE:-}
   AWS_REGION: ${AWS_REGION:-eu-central-1}
+  BEDROCK_MODEL_MAIN: ${BEDROCK_MODEL_MAIN:-eu.amazon.nova-2-lite-v1:0}
+  BEDROCK_MODEL_SMALL: ${BEDROCK_MODEL_SMALL:-eu.amazon.nova-micro-v1:0}
   FOUNDRY_PROJECT_ENDPOINT: ${FOUNDRY_PROJECT_ENDPOINT:-}
   GOOGLE_CLOUD_PROJECT: ${GOOGLE_CLOUD_PROJECT:-}
   GOOGLE_CLOUD_LOCATION: ${GOOGLE_CLOUD_LOCATION:-europe-west1}
   OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
+# Lecture-écriture : le SDK AWS doit pouvoir rafraîchir le jeton SSO (~/.aws/sso/cache) et son cache d'identifiants.
+x-aws-volume: &aws-volume ${HOME}/.aws:/root/.aws
+# Contrôle de santé : l'Agent Card répond (agents) ; le port accepte les connexions (serveur MCP).
+x-health: &health
+  interval: 10s
+  timeout: 5s
+  retries: 6
+  start_period: 20s
 services:
   mcp:
     build: { context: ., dockerfile: mcp-servers/orders/Dockerfile }
-    environment: { STRICT_IDENTITY: "${STRICT_IDENTITY:-true}" }
-    ports: ["8100:8100"]
+    environment: { STRICT_IDENTITY: "${STRICT_IDENTITY:-true}", MCP_ALLOWED_HOSTS: "mcp:*" }
+    ports: ["${MCP_PORT:-8100}:8100"]
+    healthcheck:
+      <<: *health
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8100), 3)"]
   orders:
     build: { context: ., dockerfile: agents/orders-strands/Dockerfile }
     environment: { <<: *agent-env, PUBLIC_URL: "http://orders:9001/" }
-    ports: ["9001:9001"]
-    depends_on: [mcp]
+    volumes: [*aws-volume]
+    ports: ["${ORDERS_PORT:-9001}:9001"]
+    depends_on: { mcp: { condition: service_healthy } }
+    healthcheck:
+      <<: *health
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9001/.well-known/agent-card.json', timeout=3)"]
   knowledge:
     build: { context: ., dockerfile: agents/knowledge-adk/Dockerfile }
     environment: { <<: *agent-env, PUBLIC_HOST: knowledge }
-    ports: ["9002:9002"]
+    volumes: [*aws-volume]
+    ports: ["${KNOWLEDGE_PORT:-9002}:9002"]
+    healthcheck:
+      <<: *health
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9002/.well-known/agent-card.json', timeout=3)"]
   refund:
     build: { context: ., dockerfile: agents/refund-maf/Dockerfile }
     environment: { <<: *agent-env, PUBLIC_URL: "http://refund:9003/" }
-    ports: ["9003:9003"]
-    depends_on: [mcp]
+    volumes: [*aws-volume]
+    ports: ["${REFUND_PORT:-9003}:9003"]
+    depends_on: { mcp: { condition: service_healthy } }
+    healthcheck:
+      <<: *health
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9003/.well-known/agent-card.json', timeout=3)"]
   analyst:
     build: { context: ., dockerfile: agents/analyst/Dockerfile }
     environment: { PUBLIC_URL: "http://analyst:9004/" }
-    ports: ["9004:9004"]
+    ports: ["${ANALYST_PORT:-9004}:9004"]
+    healthcheck:
+      <<: *health
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9004/.well-known/agent-card.json', timeout=3)"]
   api:
     build: { context: ., dockerfile: api/Dockerfile }
-    environment: { CLOUD: local, CORS_ORIGINS: "http://localhost:3000" }
-    ports: ["8080:8080"]
-    depends_on: [orders, knowledge, refund, analyst]
+    # L'orchestrateur tourne dans l'API : LLM_PROVIDER=bedrock active le routage par Nova Micro.
+    environment:
+      <<: *agent-env
+      CLOUD: local
+      CORS_ORIGINS: "http://localhost:${CONSOLE_PORT:-3000}"
+    volumes: [*aws-volume, ./evals/reports:/src/evals/reports]   # rapports de make scenarios et make eval → onglet Évals
+    ports: ["${API_PORT:-8080}:8080"]
+    depends_on:
+      orders: { condition: service_healthy }
+      knowledge: { condition: service_healthy }
+      refund: { condition: service_healthy }
+      analyst: { condition: service_healthy }
+    healthcheck:
+      <<: *health
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=3)"]
   console:
     build: { context: ., dockerfile: console/Dockerfile }
-    ports: ["3000:80"]
-    depends_on: [api]
+    ports: ["${CONSOLE_PORT:-3000}:80"]
+    depends_on: { api: { condition: service_healthy } }
   postgres:
     image: postgres:16-alpine
     environment: { POSTGRES_PASSWORD: shopassist, POSTGRES_DB: shopassist }

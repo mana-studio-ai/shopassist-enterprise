@@ -1,6 +1,7 @@
 # Plateforme Google Cloud de ShopAssist (modules 8 et 9) : API, KMS, Model Armor, documents RAG, agents sur
 # Agent Runtime, API Cloud Run, Console Firebase Hosting, périmètre VPC Service Controls, alertes.
 terraform {
+  required_version = ">= 1.11"
   required_providers {
     google      = { source = "hashicorp/google", version = "~> 7.10" }
     google-beta = { source = "hashicorp/google-beta", version = "~> 7.10" }

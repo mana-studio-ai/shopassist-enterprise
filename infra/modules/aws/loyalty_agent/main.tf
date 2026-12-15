@@ -1,6 +1,7 @@
 # Solution de référence du défi final (module 16) : agent Fidélité sur AgentCore Runtime (A2A),
 # outil grant_gesture exposé par la passerelle et protégé par une politique Cedar (policies/cedar/loyalty.cedar).
 terraform {
+  required_version = ">= 1.11"
   required_providers {
     aws = { source = "hashicorp/aws", version = "~> 6.51" }
   }

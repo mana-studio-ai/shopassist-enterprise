@@ -1,5 +1,6 @@
 # Base de connaissances Bedrock sur S3 Vectors (module 4.3) : documents dans S3, index vectoriel S3 Vectors
 terraform {
+  required_version = ">= 1.11"
   required_providers { aws = { source = "hashicorp/aws", version = "~> 6.51" } }
 }
 variable "name" { type = string }
@@ -18,9 +19,35 @@ data "aws_region" "current" {}
 data "aws_caller_identity" "me" {}
 
 resource "aws_s3_bucket" "docs" {
+  # checkov:skip=CKV_AWS_18:documents publics de la boutique (FAQ, politiques), sans journal d'accès
+  # checkov:skip=CKV_AWS_144:documents reconstruits depuis le dépôt, réplication inter-régions inutile
+  # checkov:skip=CKV2_AWS_62:ingestion lancée par make aws-kb-sync, pas par notification
   bucket_prefix = "${var.name}-docs-"
   force_destroy = true
   tags          = var.tags
+}
+resource "aws_s3_bucket_versioning" "docs" {
+  bucket = aws_s3_bucket.docs.id
+  versioning_configuration { status = "Enabled" }
+}
+resource "aws_s3_bucket_server_side_encryption_configuration" "docs" {
+  bucket = aws_s3_bucket.docs.id
+  rule {
+    apply_server_side_encryption_by_default {
+      sse_algorithm     = "aws:kms"
+      kms_master_key_id = var.kms_key_arn
+    }
+  }
+}
+resource "aws_s3_bucket_lifecycle_configuration" "docs" {
+  bucket = aws_s3_bucket.docs.id
+  rule {
+    id     = "anciennes-versions"
+    status = "Enabled"
+    filter {}
+    noncurrent_version_expiration { noncurrent_days = 30 }
+    abort_incomplete_multipart_upload { days_after_initiation = 1 }
+  }
 }
 
 resource "aws_s3_bucket_public_access_block" "docs" {
@@ -36,7 +63,8 @@ resource "aws_s3_object" "doc" {
   bucket   = aws_s3_bucket.docs.id
   key      = each.value
   source   = "${var.docs_path}/${each.value}"
-  etag     = filemd5("${var.docs_path}/${each.value}")
+  # Bucket chiffré en SSE-KMS : l'ETag n'y est pas le MD5 du fichier (etag = filemd5 donnerait un écart à chaque plan)
+  source_hash = filemd5("${var.docs_path}/${each.value}")
 }
 
 resource "aws_s3vectors_vector_bucket" "this" {
@@ -117,4 +145,5 @@ resource "aws_bedrockagent_data_source" "docs" {
 }
 
 output "knowledge_base_id" { value = aws_bedrockagent_knowledge_base.this.id }
+output "knowledge_base_arn" { value = aws_bedrockagent_knowledge_base.this.arn }
 output "data_source_id" { value = aws_bedrockagent_data_source.docs.data_source_id }

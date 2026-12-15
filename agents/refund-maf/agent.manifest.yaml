@@ -1,11 +1,12 @@
-# Manifeste de l'agent (module 14.4) : tout ce qui change son comportement, versionné et relu en pull request.
+# Manifeste de l'agent (module 15.4) : tout ce qui change son comportement, versionné et relu en pull request.
+# La CI en tire le modèle de l'évaluation et du déploiement : changer de modèle, c'est modifier ce fichier.
 name: refund
 version: 1.3.0
 prompt: { file: prompts/refund.md, sha256: "3e2ed9a68bba78b85e495d4e8366becb43d5c39f5509b98edf08af6c8e436c64" }
 models:
-  aws:   { id: "eu.anthropic.claude-sonnet-4-5-20250929-v1:0", pinned: true }   # à figer au tournage
-  azure: { deployment: chat-main-eu, model_version: "2025-08-07" }            # à figer au tournage
-  gcp:   { id: "gemini-2.5-pro" }                                            # à figer au tournage
+  aws:   { id: "eu.amazon.nova-2-lite-v1:0", pinned: true }        # profil d'inférence UE, version figée par l'identifiant
+  azure: { deployment: chat-main-eu, model: gpt-5.5, model_version: "2026-04-24" }
+  gcp:   { id: "gemini-2.5-pro" }
 tools: [evaluate_refund]
 agent_card_version: 1.0.3
-eval_dataset: golden@1.5.0
+eval_dataset: golden@1.6.0

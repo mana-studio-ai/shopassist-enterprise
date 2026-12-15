@@ -1,0 +1,19 @@
+# Contexte de build = racine du dépôt (docker compose, projet AgentCore) : on n'envoie que le code utile.
+.git
+.github
+**/.venv
+**/node_modules
+**/__pycache__
+**/*.pyc
+**/.pytest_cache
+**/dist
+# Secrets et états locaux : jamais dans une image
+.env
+**/.env.local
+**/terraform.tfvars
+infra
+# Projet AgentCore : sa propre sortie de synthèse (sinon l'asset se copie lui-même)
+agentcore
+.aws-manual.env
+# Environnements azd (azure.yaml à la racine)
+.azure

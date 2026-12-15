@@ -31,6 +31,19 @@ print("|---|---|---|---|")
 for carrier, s in sorted(stats.items(), key=lambda kv: -kv[1]["retards"]):
     avg = round(s["jours"] / s["retards"], 1) if s["retards"] else 0
     print(f"| {carrier} | {s['livraisons']} | {s['retards']} | {avg} |")
+try:                                   # graphique (matplotlib, présent dans AgentCore Code Interpreter)
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    names = sorted(stats, key=lambda k: -stats[k]["retards"])
+    fig, ax = plt.subplots(figsize=(6, 3.2))
+    ax.bar(names, [stats[n]["retards"] for n in names], color="#4f8cff")
+    ax.set_title("Livraisons en retard par transporteur")
+    ax.set_ylabel("Commandes en retard")
+    fig.tight_layout()
+    fig.savefig("chart.png", dpi=120)
+except ImportError:
+    pass
 '''
 
 REVENUE_BY_PRODUCT = '''
@@ -68,7 +81,8 @@ def report(state: State) -> dict:
     r = state["result"]
     if not r["ok"]:
         return {"report": f"Le calcul a échoué dans le bac à sable : {r['error']}"}
-    return {"report": f"Rapport généré par l'agent Analyste :\n\n{r['stdout']}"}
+    chart = "\n\nGraphique joint (PNG)." if r.get("chart_png_base64") else ""
+    return {"report": f"Rapport généré par l'agent Analyste :\n\n{r['stdout']}{chart}"}
 
 
 def build_graph():

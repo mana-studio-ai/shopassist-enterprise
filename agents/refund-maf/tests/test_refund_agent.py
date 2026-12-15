@@ -75,3 +75,28 @@ def test_remboursement_automatique_sous_le_seuil(agent_url):
 def test_autre_client_rejete(agent_url):
     out = asyncio.run(_ask(agent_url, "Rembourser CMD-100003 (client C002)", "C001"))
     assert '"rejected"' in out
+
+
+def test_sans_en_tete_de_version_comme_sur_agentcore(agent_url):
+    """AgentCore ne transmet pas l'en-tête A2A-Version : le serveur 1.0 doit quand même répondre en 1.0."""
+    from a2a.client import ClientConfig, create_client
+    from a2a.helpers.proto_helpers import get_message_text, new_text_message
+    from a2a.types import Role, SendMessageRequest
+
+    async def strip_version(request):
+        assert "a2a-version" in request.headers           # le client l'envoie…
+        del request.headers["a2a-version"]                 # … et AgentCore le retire
+
+    async def run():
+        http = httpx.AsyncClient(headers={"x-customer-id": "C001"}, timeout=20,
+                                 event_hooks={"request": [strip_version]})
+        client = await create_client(agent_url, client_config=ClientConfig(httpx_client=http, streaming=False))
+        out = []
+        async for ev in client.send_message(SendMessageRequest(message=new_text_message(
+                "Rembourser CMD-100001 (client C001), défectueux", role=Role.ROLE_USER))):
+            if ev.HasField("task"):
+                out += [get_message_text(m) for m in ev.task.history if m.role == Role.ROLE_AGENT]
+        await http.aclose()
+        return " ".join(out)
+
+    assert '"auto_approved"' in asyncio.run(run())

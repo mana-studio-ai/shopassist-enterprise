@@ -3,7 +3,11 @@ FROM python:3.12-slim
 RUN apt-get update && apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/*
 COPY core /src/core
 COPY config /src/config
-RUN pip install --no-cache-dir /src/core/domain /src/core/orchestrator
-ENV AGENTS_CATALOG=/src/config/agents.azure.yaml PORT=9000
+# Extra « azure » : traces LangGraph vers Application Insights (7.4)
+# pip (résolveur) plante sur une métadonnée de langchain-azure-ai 1.2.0 (InvalidVersion: opentelemetry) ; uv la tolère
+RUN pip install --no-cache-dir uv && uv pip install --system --no-cache /src/core/domain "/src/core/orchestrator[azure]"
+# Port 8088 imposé par la spec des hosted agents Foundry (la plateforme peut aussi fournir PORT, qui reste prioritaire)
+ENV AGENTS_CATALOG=/src/config/agents.azure.yaml PORT=8088
+EXPOSE 8088
 WORKDIR /src/core/orchestrator
 CMD ["python", "-m", "shopassist_orchestrator.server"]

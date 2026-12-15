@@ -7,7 +7,7 @@ button.active, .composer button { background: var(--accent); border-color: var(-
 select, input { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; }
 main { padding: 16px 20px; } .chat-layout { display: grid; grid-template-columns: 1fr 380px; gap: 16px; height: calc(100vh - 90px); }
 .chat { display: flex; flex-direction: column; background: var(--panel); border-radius: 10px; padding: 12px; }
-.notice { background: #1d2a45; border-radius: 6px; padding: 8px 12px; font-size: 13px; margin-bottom: 8px; } .notice a { color: var(--accent); }
+.notice { background: #1d2a45; border-radius: 6px; padding: 8px 12px; font-size: 13px; margin-bottom: 8px; } .notice a { color: var(--accent); } .notice.info p { margin: 4px 0; }
 .toolbar { display: flex; gap: 8px; margin-bottom: 8px; } .messages { flex: 1; overflow: auto; display: flex; flex-direction: column; gap: 10px; }
 .msg.user { align-self: flex-end; } .msg .bubble { white-space: pre-wrap; max-width: 680px; padding: 10px 12px; border-radius: 10px; background: #22304d; }
 .msg.user .bubble { background: var(--accent); } .meta { font-size: 12px; color: var(--muted); margin-top: 4px; } .meta button { padding: 0 6px; margin-left: 6px; }
@@ -20,3 +20,9 @@ main { padding: 16px 20px; } .chat-layout { display: grid; grid-template-columns
 .panel { background: var(--panel); border-radius: 10px; padding: 16px; } .card { border: 1px solid var(--line); border-radius: 8px; padding: 10px; margin: 8px 0; }
 .card button { margin-left: 6px; } table { border-collapse: collapse; margin: 10px 0; } td, th { border-bottom: 1px solid var(--line); padding: 6px 12px; text-align: left; }
 .muted { color: var(--muted); }
+.step .tool { color: var(--muted); } .step .tool .ko { color: var(--ko); }
+.step .detail { cursor: default; margin-top: 6px; } .detail table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.detail th { text-align: left; color: var(--muted); font-weight: normal; padding: 2px 8px 2px 0; white-space: nowrap; vertical-align: top; }
+.detail td { padding: 2px 0; word-break: break-word; } .detail code { font-size: 11px; white-space: pre-wrap; }
+.bubble p { margin: 0 0 6px; } .bubble p:last-child { margin-bottom: 0; } .bubble ul { margin: 0 0 6px; padding-left: 18px; } .bubble .md-h { font-weight: 600; }
+.ok { color: #1e8e3e; } b.ko { color: var(--ko); }

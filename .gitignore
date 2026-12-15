@@ -8,5 +8,27 @@ dist/
 *.tfstate*
 .terraform/
 *.tfplan
+tfplan
 backend-*.hcl
 !backend-*.hcl.example
+config/agents.dev.yaml
+config/agents.naive.yaml
+# Projet AgentCore (CLI 1.0.3) : état du déploiement (ARN du compte), cache et variables de développement
+agentcore/.env.local
+agentcore/.cli/
+agentcore/.cache/
+agentcore/aws-targets.json
+agentcore/cdk/cdk.out/
+# Variables Terraform locales (secrets, identifiants de projet) : seuls les .example sont versionnés
+**/terraform.tfvars
+**/*.auto.tfvars
+# Ressources de la version manuelle AWS (module 4) : identifiants locaux, jamais versionnés
+.aws-manual.env
+
+# Terraform (module 5.6) : étiquette des images et archives des Lambda, générées localement
+infra/envs/*/images.auto.tfvars
+infra/modules/aws/*/.build/
+
+# Environnements azd (identifiants d'abonnement, sorties) : jamais versionnés
+.azure/
+observability/local/alertes/

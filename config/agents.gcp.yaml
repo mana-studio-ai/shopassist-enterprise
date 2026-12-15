@@ -1,6 +1,8 @@
-# Catalogue Google Cloud : agents sur Agent Runtime (URL A2A écrites par make backends-refresh)
+# Catalogue Google Cloud (module 8.5) : agents sur Agent Runtime, joints par l'API de base du runtime
+# (https://europe-west1-aiplatform.googleapis.com/reasoningEngines/v1/.../reasoningEngines/<id>/api/...).
+# URL injectées par make gcp-deploy-agents ; appels authentifiés par le jeton du compte de service.
 agents:
-  orders:    { url: "", version: 1.2.0, protocol: "0.3", auth: gcp-oauth }
-  knowledge: { url: "", version: 1.1.0, protocol: "1.0", auth: gcp-oauth }
-  refund:    { url: "", version: 1.0.3, protocol: "1.0", auth: gcp-oauth }
-  analyst:   { url: "", version: 1.0.0, protocol: "1.0", auth: gcp-oauth }
+  orders:    { url: "${GCP_AGENT_ORDERS_URL}", version: 1.2.0, protocol: "0.3", auth: gcp-oauth }
+  knowledge: { url: "${GCP_AGENT_KNOWLEDGE_URL}", version: 1.1.0, protocol: "adk-rest", auth: gcp-adk }   # adk deploy : API REST de l'ADK
+  refund:    { url: "${GCP_AGENT_REFUND_URL}", version: 1.0.3, protocol: "1.0", auth: gcp-oauth }
+  analyst:   { url: "${GCP_AGENT_ANALYST_URL}", version: 1.0.0, protocol: "1.0", auth: gcp-oauth }

@@ -1,0 +1,25 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "AppelerLesRuntimesDuProjetEtLireLeursAgentCards",
+      "Effect": "Allow",
+      "Action": [
+        "bedrock-agentcore:InvokeAgentRuntime",
+        "bedrock-agentcore:GetAgentCard"
+      ],
+      "Resource": [
+        "arn:aws:bedrock-agentcore:*:*:runtime/shopassist_*",
+        "arn:aws:bedrock-agentcore:*:*:runtime/shopassist_*/runtime-endpoint/*"
+      ]
+    },
+    {
+      "Sid": "TrouverUnRuntimeParSonNom",
+      "Effect": "Allow",
+      "Action": [
+        "bedrock-agentcore:ListAgentRuntimes"
+      ],
+      "Resource": "*"
+    }
+  ]
+}

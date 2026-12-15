@@ -1,40 +1,40 @@
 """Preuve de la fédération sans clé (module 10.2) : identité AWS du runtime, puis identités obtenues chez Azure et Google.
 
-Activé seulement si ALLOW_WHOAMI=true (désactivé en production).
+Activé seulement si ALLOW_WHOAMI=true (désactivé en production). La réponse ne contient ni jeton ni numéro de compte.
 """
 from __future__ import annotations
 
-import base64
-import json
 import os
+import re
 
-import httpx
+from . import federation
+
+AI_SCOPE = "https://ai.azure.com/.default"
 
 
-def _claims(jwt: str) -> dict:
-    part = jwt.split(".")[1]
-    return json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
+def _mask(text: str) -> str:
+    return re.sub(r"\d{12}", "<compte>", text)
 
 
 def report() -> dict:
     import boto3
 
-    out: dict = {"aws": boto3.client("sts").get_caller_identity()["Arn"]}
-    sts = boto3.client("sts")
-    # Jeton OIDC signé par AWS (IAM outbound identity federation)
-    azure_jwt = sts.get_web_identity_token(Audience=["api://AzureADTokenExchange"], SigningAlgorithm="RS256",
-                                           DurationSeconds=300)["WebIdentityToken"]
-    tenant, client_id = os.environ["AZURE_TENANT_ID"], os.environ["AZURE_CLIENT_ID"]
-    r = httpx.post(f"https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token", data={
-        "client_id": client_id, "grant_type": "client_credentials", "scope": "https://ai.azure.com/.default",
-        "client_assertion_type": "urn:ietf:params:oauth:client-assertion-type:jwt-bearer", "client_assertion": azure_jwt})
-    out["azure"] = {k: _claims(r.json()["access_token"]).get(k) for k in ("appid", "oid", "tid")} if r.is_success else r.text
-    audience = f"//iam.googleapis.com/{os.environ['GCP_WIF_PROVIDER']}"
-    gcp_jwt = sts.get_web_identity_token(Audience=[audience], SigningAlgorithm="RS256",
-                                         DurationSeconds=300)["WebIdentityToken"]
-    r = httpx.post("https://sts.googleapis.com/v1/token", json={
-        "grantType": "urn:ietf:params:oauth:grant-type:token-exchange", "audience": audience,
-        "scope": "https://www.googleapis.com/auth/cloud-platform", "requestedTokenType": "urn:ietf:params:oauth:token-type:access_token",
-        "subjectToken": gcp_jwt, "subjectTokenType": "urn:ietf:params:oauth:token-type:jwt"})
-    out["gcp"] = "jeton fédéré obtenu (principal de la pool AWS)" if r.is_success else r.text
+    arn = boto3.client("sts", region_name=os.getenv("AWS_REGION", "eu-central-1")).get_caller_identity()["Arn"]
+    out: dict = {"aws": _mask(arn)}
+    try:
+        c = federation.claims(federation.entra_token(AI_SCOPE))
+        out["azure"] = {"application": c.get("app_displayname") or "shopassist-orchestrator",
+                        "appid": c.get("appid"), "roles": c.get("roles", [])}
+    except Exception as exc:               # identifiant fédéré absent, émetteur inconnu…
+        out["azure"] = f"échec : {type(exc).__name__}"
+    try:
+        token = federation.gcp_token()
+        r = federation.httpx.get("https://oauth2.googleapis.com/tokeninfo", params={"access_token": token}, timeout=10)
+        info = r.json() if r.is_success else {}
+        pool = os.environ["GCP_WIF_PROVIDER"].split("/workloadIdentityPools/")[1].split("/")[0]
+        out["gcp"] = {"principal": f"pool {pool}, rôle {arn.split('/')[1] if '/' in arn else arn}",
+                      "expires_in_s": int(info.get("expires_in", 0)) or None}
+    except Exception as exc:
+        out["gcp"] = f"échec : {type(exc).__name__}"
+    out["cles_lues"] = 0
     return out
