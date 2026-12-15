@@ -10,7 +10,7 @@ jobs:
     environment: production          # approbation humaine requise
     strategy:
       max-parallel: 1
-      matrix: { env: [aws, azure, gcp] }
+      matrix: { env: "${{ fromJSON(vars.PLAN_ENVS || '[\"aws\", \"azure\", \"gcp\"]') }}" }
     steps:
       - uses: actions/checkout@v7
       - uses: hashicorp/setup-terraform@v4
