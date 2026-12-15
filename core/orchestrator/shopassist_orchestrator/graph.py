@@ -206,15 +206,16 @@ async def route_with_fallback(router, question: str, step: dict):
         raise RuntimeError("modèle du routeur indisponible (expérience de chaos)")
     primary = ROUTER_UNAVAILABLE_MODEL if resilience.chaos_for("router") else None
     fallback = os.getenv("BEDROCK_MODEL_FALLBACK") if bedrock else None
+    provider_down = (resilience.chaos_for("router") or {}).get("kind") == "error"   # le secours échoue aussi -> règles
     try:
         return await asyncio.to_thread(router, question, primary) if primary else await asyncio.to_thread(router, question)
     except Exception as exc:
         if not fallback:
             raise
-        step["fallback"] = {"from": primary or os.getenv("BEDROCK_MODEL_SMALL", "eu.amazon.nova-micro-v1:0"),
+        step["fallback"] = {"from": os.getenv("BEDROCK_MODEL_SMALL", "eu.amazon.nova-micro-v1:0"),
                             "to": fallback, "reason": safe_error(str(exc))[:160]}
         log.warning("Modèle du routeur indisponible, bascule sur %s : %s", fallback, exc)
-        return await asyncio.to_thread(router, question, fallback)
+        return await asyncio.to_thread(router, question, ROUTER_UNAVAILABLE_MODEL if provider_down else fallback)
 
 
 def pick_endpoint(entry: dict, draw: float | None = None) -> tuple[str, str]:
