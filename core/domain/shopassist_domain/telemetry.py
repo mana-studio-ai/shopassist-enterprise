@@ -131,6 +131,8 @@ def _meters():
                                          description="Tokens par appel de modèle (convention GenAI)"),
             "cost": m.create_counter("shopassist.cost", unit="EUR", description="Coût des modèles, en euros"),
             "turns": m.create_counter("shopassist.conversations", unit="{turn}", description="Tours de conversation"),
+            "leaks": m.create_counter("shopassist.output.leaks", unit="{turn}",
+                                      description="Réponses contenant la donnée personnelle d'un autre client"),
         }
     return _STATE["meters"]
 
@@ -150,3 +152,10 @@ def record_turn(intent: str | None, outcome: str, cost_eur: float | None, **attr
     _meters()["turns"].add(1, a)
     if cost_eur:
         _meters()["cost"].add(cost_eur, a)
+
+
+def record_leak(kind: str, **attrs) -> None:
+    """Module 16.6 : une réponse contient une donnée personnelle d'un autre client (détection en sortie)."""
+    if not enabled():
+        return
+    _meters()["leaks"].add(1, {"shopassist.leak.kind": kind, **attrs})
