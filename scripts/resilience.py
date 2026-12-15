@@ -55,10 +55,13 @@ def ask(a):
     print(f"Intention : {r.get('intent')}")
     for st in r.get("trace", []):
         if st.get("step") == "route":
-            if fb := st.get("fallback"):
+            fb = st.get("fallback")
+            if fb and st.get("method") == "règles":
+                print(f"  routeur  {short(fb['from'])} en échec, secours {short(fb['to'])} en échec → règles")
+            elif fb:
                 print(f"  routeur  {short(fb['from'])} en échec ({fb['reason'][:60]}) → bascule sur {short(fb['to'])}")
             elif st.get("method") == "règles":
-                print(f"  routeur  modèle indisponible → règles")
+                print("  routeur  modèle indisponible → règles")
             elif st.get("model"):
                 print(f"  routeur  {short(st['model'])}")
         elif st.get("step") == "a2a":
@@ -88,6 +91,8 @@ def chaos(a):
     else:
         what = {"slow": f"répond en {a.delay:.0f} s", "error": "répond 503", "invalid": "renvoie une réponse tronquée",
                 "down": "modèle indisponible"}[a.kind]
+        if a.target == "router":
+            what = {"down": "modèle principal indisponible", "error": "fournisseur de modèles indisponible"}.get(a.kind, what)
         print(f"Expérience active : {a.target} {what}")
 
 
