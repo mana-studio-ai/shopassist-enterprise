@@ -47,6 +47,7 @@ dev-naive:            ## Version naïve sur Nova 2 Lite, sans contrôle d'identi
 	$(PY) scripts/devstack.py --naive --catalog config/agents.naive.yaml
 api-dev:              ## API locale sur le port 8080 (après make dev)
 	cd api && AGENTS_CATALOG=../config/agents.dev.yaml BEDROCK_MODEL_FALLBACK=$${BEDROCK_MODEL_FALLBACK:-eu.amazon.nova-lite-v1:0} \
+	  OTEL_METRIC_EXPORT_INTERVAL=$${OTEL_METRIC_EXPORT_INTERVAL:-10000} \
 	  .venv/bin/uvicorn shopassist_api.main:app --port 8080
 api-dev-naive:        ## API de la version naïve sur le port 8081 (après make dev-naive), coût non suivi
 	cd api && AGENTS_CATALOG=../config/agents.naive.yaml COST_TRACKING=false .venv/bin/uvicorn shopassist_api.main:app --port 8081

@@ -195,7 +195,12 @@ async def run_turn(customer_id: str, message: str, thread_id: str, token: str | 
                              "gen_ai.conversation.id": thread_id, "shopassist.cloud": CLOUD,
                              "shopassist.customer_tier": CUSTOMERS.get(customer_id, {}).get("tier", "inconnu"),
                              "gen_ai.input.messages": message})
-        out = await GRAPH.ainvoke({"customer_id": customer_id, "question": message}, _cfg(thread_id, token))
+        # Bouton d'arrêt (11.8, 16.6) : l'orchestrateur embarqué n'appelle pas un agent désactivé (réponse dégradée).
+        disabled = orchestrator.DISABLED_AGENTS.set(frozenset(DISABLED))
+        try:
+            out = await GRAPH.ainvoke({"customer_id": customer_id, "question": message}, _cfg(thread_id, token))
+        finally:
+            orchestrator.DISABLED_AGENTS.reset(disabled)
         result = _finish(out, thread_id, customer_id, started)
         if leaked := foreign_emails(result["answer"], customer_id):       # module 16.6 : détection en sortie
             telemetry.record_leak("email", **{"shopassist.feature": str(result["intent"])})
@@ -249,7 +254,7 @@ def _finish(out: dict, thread_id: str, customer_id: str, started: float, resumed
     else:
         result["answer"] = out.get("answer", "")
         result["pending_approval"] = False
-    if DRILL.get("data-leak") and result["intent"] == "orders":
+    if DRILL.get("data-leak") and result["intent"] == "orders" and not any(s.get("step") == "degraded" for s in result["trace"]):
         result["answer"] += " [EXERCICE] Contact du client : karim.benali@example.com"
     CONVERSATIONS.append({"thread_id": thread_id, "customer_id": customer_id, "at": time.time(),
                           "question": out.get("question", ""), "intent": result["intent"], "answer": result["answer"]})
