@@ -110,6 +110,9 @@ aws-loyalty-up:       ## 18.2 Plan puis apply de l'agent Fidélité sur la pile 
 	  | grep -E "will be created|^Plan:" | sed -E 's/^  # //; s/module\.loyalty\[0\]\.//'
 	@$(TF)/aws apply -input=false -no-color loyalty.tfplan | grep -E "^Apply complete"
 
+loyalty-demo:         ## 18.2 Sarah demande un geste (15 €), puis 50 € (validation humaine) : make loyalty-demo [BACKEND=aws]
+	@cd scripts && ../$(PY) loyalty_demo.py --backend $(BACKEND)
+
 aws-loyalty-policy-test: ## 18.2 Politique Cedar de l'agent Fidélité, appelée directement sur la passerelle (jeton de Sarah)
 	@challenge/loyalty-agent/.venv/bin/python scripts/aws/loyalty_check.py
 
