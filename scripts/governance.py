@@ -452,7 +452,7 @@ def tool(agent: str) -> str:
     """Outil à l'origine de l'appel, d'après l'agent utilisateur."""
     a = agent.lower()
     for key, label in (("terraform", "via Terraform"), ("console", "via la console"), ("boto", "via un script Python"),
-                       ("aws-cli", "via la CLI"), ("azure-cli", "via la CLI"), ("gcloud", "via gcloud")):
+                       ("aws-cli", "via la CLI"), ("python-urllib", "via un script Python"), ("azure-cli", "via la CLI"), ("gcloud", "via gcloud")):
         if key in a:
             return label
     return agent[:24] or "?"
@@ -480,7 +480,7 @@ def audit(args) -> None:
         start = since.strftime("%Y-%m-%dT%H:%M:%SZ")
         for ev in az("monitor", "activity-log", "list", "-g", RG, "--start-time", start,
                      "--query", "[?contains(operationName.value, 'raiPolicies')]") or []:
-            if ev.get("status", {}).get("value") not in ("Succeeded", "Started"):
+            if ev.get("status", {}).get("value") != "Succeeded":
                 continue
             caller = ev.get("caller", "?")
             kind = "personne (Entra ID)" if _EMAIL.search(caller) else "identité : " + caller[:8] + "…"
@@ -488,14 +488,14 @@ def audit(args) -> None:
             via = {"04b07795-8ddb-461a-bbee-02f9e1bf7b46": "via la CLI ou Terraform",
                    "c44b4083-3bb0-49c1-b47d-974e53cbdf3c": "via le portail"}.get(app, "")
             rows.append([datetime.fromisoformat(ev["eventTimestamp"].replace("Z", "+00:00")).astimezone().strftime("%d/%m %H:%M:%S"),
-                         "Azure journal d'activité", ev["operationName"]["value"].split("/")[-1],
+                         "Azure journal d'activité", "/".join(ev["operationName"]["value"].split("/")[-2:]),
                          kind, via or ev.get("resourceId", "").split("/")[-1]])
     if args.cloud in ("all", "gcp"):
         flt = ('protoPayload.serviceName="modelarmor.googleapis.com" AND protoPayload.methodName:"Template" '
                f'AND timestamp>="{since.strftime("%Y-%m-%dT%H:%M:%SZ")}"')
         for ev in gcloud("logging", "read", flt, f"--project={gcp_project()}", "--limit=20") or []:
             pp = ev.get("protoPayload", {})
-            if pp.get("methodName", "").endswith(("GetTemplate", "ListTemplates")):
+            if pp.get("methodName", "").endswith(("GetTemplate", "ListTemplates")) or (pp.get("status") or {}).get("code"):
                 continue
             principal = pp.get("authenticationInfo", {}).get("principalEmail", "?")
             kind = ("identité : " + principal.split("@")[0]) if "gserviceaccount" in principal else "personne (compte Google)"
