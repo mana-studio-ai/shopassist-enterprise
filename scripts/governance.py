@@ -592,6 +592,60 @@ def teardown_check(_args) -> None:
     say("Conservés volontairement : backends de state Terraform, budgets et leurs alertes.")
 
 
+def leftovers(args) -> None:
+    """Supprime ce que Terraform ne voit pas : agents déployés par script, images, buckets de Cloud Build,
+    ressources Foundry à purger, identités d'agents Entra orphelines, journaux AgentCore."""
+    project = gcp_project()
+    say("Google Cloud")
+    import urllib.request
+    token = run("gcloud", "auth", "print-access-token").stdout.strip()
+    base = f"https://{GCP_REGION}-aiplatform.googleapis.com/v1/projects/{project}/locations/{GCP_REGION}/reasoningEngines"
+    hdr = {"Authorization": f"Bearer {token}", "x-goog-user-project": project}
+    with urllib.request.urlopen(urllib.request.Request(base, headers=hdr), timeout=30) as r:
+        engines = json.loads(r.read() or b"{}").get("reasoningEngines", [])
+    for e in engines:
+        req = urllib.request.Request(f"https://{GCP_REGION}-aiplatform.googleapis.com/v1/{e['name']}?force=true",
+                                     method="DELETE", headers=hdr)
+        urllib.request.urlopen(req, timeout=60).read()
+        say(f"  agent Agent Runtime {e.get('displayName')} : supprimé")
+    for item in gcloud("agent-registry", "agents", "list", f"--location={GCP_REGION}", f"--project={project}") or []:
+        if "googleapis.com:locations:global" in json.dumps(item):
+            continue
+        r = run("gcloud", "agent-registry", "agents", "delete", item["name"], "--quiet")
+        say(f"  inscription Agent Registry {item.get('displayName', '?')} : "
+            + ("supprimée" if r.returncode == 0 else "gérée par Google, retirée avec son agent"))
+    r = run("gcloud", "artifacts", "repositories", "delete", "shopassist", f"--location={GCP_REGION}",
+            f"--project={project}", "--quiet")
+    say("  dépôt Artifact Registry shopassist : " + ("supprimé" if r.returncode == 0 else "absent"))
+    for b in gcloud("storage", "buckets", "list", f"--project={project}") or []:
+        if "state" in b["name"]:
+            continue
+        r = run("gcloud", "storage", "rm", "-r", f"gs://{b['name']}", "--quiet")
+        say(f"  bucket {b['name'].replace(project, '<projet>')} ({b.get('location', '?')}) : "
+            + ("supprimé" if r.returncode == 0 else "échec"))
+    say("\nAzure")
+    for acc in az("cognitiveservices", "account", "list-deleted") or []:
+        r = run("az", "cognitiveservices", "account", "purge", "-n", acc["name"], "-l", acc["location"],
+                "-g", acc["id"].split("/resourceGroups/")[1].split("/")[0])
+        say(f"  ressource Foundry {acc['name']} : " + ("purgée" if r.returncode == 0 else "échec de la purge"))
+    accounts = {a["name"] for a in az("cognitiveservices", "account", "list") or []}
+    data = az("rest", "--method", "get", "--url",
+              "https://graph.microsoft.com/beta/servicePrincipals/microsoft.graph.agentIdentity?$select=id,tags&$top=100")
+    removed = 0
+    for sp in data.get("value", []):
+        tags = dict(x.split(":", 1) for x in sp.get("tags") or [] if ":" in x)
+        if tags.get("accountName", "").startswith("shopassist") and tags["accountName"] not in accounts:
+            r = run("az", "rest", "--method", "delete", "--url", f"https://graph.microsoft.com/beta/servicePrincipals/{sp['id']}")
+            removed += r.returncode == 0
+    say(f"  identités d'agents Entra orphelines : {removed} supprimée(s)")
+    say("\nAWS")
+    logs = boto("logs")
+    groups = logs.describe_log_groups(logGroupNamePrefix="/aws/bedrock-agentcore")["logGroups"]
+    for g in groups:
+        logs.delete_log_group(logGroupName=g["logGroupName"])
+    say(f"  groupes de journaux AgentCore : {len(groups)} supprimé(s)")
+
+
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -603,6 +657,7 @@ def main() -> int:
     s = sub.add_parser("audit"); s.add_argument("--cloud", default="all"); s.add_argument("--hours", type=int, default=2)
     s.set_defaults(fn=audit)
     s = sub.add_parser("hand-change"); s.add_argument("--cloud", default="all"); s.set_defaults(fn=hand_change)
+    s = sub.add_parser("leftovers"); s.set_defaults(fn=leftovers)
     s = sub.add_parser("teardown-check"); s.set_defaults(fn=teardown_check)
     args = p.parse_args()
     args.fn(args)
