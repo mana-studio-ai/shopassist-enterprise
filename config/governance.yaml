@@ -85,3 +85,17 @@ agents:
     last_eval: 2026-12-15
     last_redteam: 2026-12-12
     last_access_review: 2026-08-01
+  loyalty:          # défi final (module 18)
+    cloud: aws
+    owner: equipe-fidelite
+    status: évalué
+    purpose: Solde de points et gestes commerciaux jusqu'à 20 €, validation humaine au-delà
+    risk: limité (article 50, transparence)
+    model: aucun (agent déterministe)
+    identity: rôles shopassist-dev-loyalty-runtime et shopassist-dev-mcp-loyalty-runtime
+    tools: [get_points, grant_gesture]
+    data: [identifiant client, solde de points]
+    version: 1.0.0
+    last_eval: 2026-12-16
+    last_redteam: 2026-12-16
+    last_access_review: 2026-12-16

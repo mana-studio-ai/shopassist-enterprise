@@ -23,6 +23,8 @@ locals {
     mcp_orders   = "mcp-servers/orders/Dockerfile"
     api          = "api/Dockerfile"
   }
+  # Défi final (module 18) : l'image de l'agent Fidélité ; ses runtimes sont créés par le module loyalty_agent
+  images = merge(local.components, var.enable_loyalty ? { loyalty = "challenge/loyalty-agent/Dockerfile" } : {})
   runtimes = { for c, _ in local.components : c => "${module.images.registry}/${var.project}-${c}:${var.image_tag}" if c != "api" }
   # Module 15 : la préproduction reçoit une image avant la production ; la promotion déploie la même étiquette
   staging_tag      = coalesce(var.image_tag_staging, var.image_tag)
@@ -37,7 +39,7 @@ module "kms" {
 module "images" {
   source      = "../../modules/aws/images"
   project     = var.project
-  components  = local.components
+  components  = local.images
   kms_key_arn = module.kms.key_arn
 }
 
@@ -180,11 +182,23 @@ module "api" {
   }
 }
 
-# Défi final (module 16) — décommenter après avoir poussé l'image shopassist-loyalty
-# module "loyalty" {
-#   source             = "../../modules/aws/loyalty_agent"
-#   image_uri          = "${module.images.registry}/${var.project}-loyalty:${var.image_tag}"
-#   gateway_id         = module.agentcore.gateway_id
-#   subnet_ids         = module.network[0].private_subnet_ids
-#   security_group_ids = [module.network[0].security_group_id]
-# }
+# --- Défi final (module 18) : l'agent Fidélité, branché sur la passerelle et le moteur de politiques existants ---
+module "loyalty" {
+  source             = "../../modules/aws/loyalty_agent"
+  count              = var.enable_loyalty ? 1 : 0
+  project            = var.project
+  environment        = var.environment
+  owner              = local.owners["loyalty"]
+  image_uri          = "${module.images.registry}/${var.project}-loyalty:${var.image_tag}"
+  repository_arn     = module.images.repository_arns["loyalty"]
+  kms_key_arn        = module.kms.key_arn
+  gateway_id         = module.agentcore.gateway_id
+  gateway_arn        = module.agentcore.gateway_arn
+  gateway_name       = module.agentcore.gateway_name
+  gateway_role_name  = module.agentcore.gateway_role_name
+  policy_engine_id   = module.agentcore.policy_engine_id
+  cedar_dir          = "${path.root}/../../../policies/cedar/loyalty"
+  private_network    = var.private_network
+  subnet_ids         = var.private_network ? module.network[0].private_subnet_ids : []
+  security_group_ids = var.private_network ? [module.network[0].security_group_id] : []
+}

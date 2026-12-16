@@ -4,11 +4,11 @@ FROM public.ecr.aws/docker/library/python:3.12-slim
 RUN apt-get update && apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY core/domain /src/core/domain
-COPY mcp-servers/orders /src/mcp-servers/orders
-COPY docs/knowledge /src/docs/knowledge
 COPY challenge/loyalty-agent /src/challenge/loyalty-agent
-RUN pip install --no-cache-dir  /src/core/domain  /src/challenge/loyalty-agent
-ENV PORT=9005 KNOWLEDGE_DIR=/src/docs/knowledge
-EXPOSE 9005
+RUN pip install --no-cache-dir  /src/core/domain  "/src/challenge/loyalty-agent[observability]"
+# LOYALTY_MODE=mcp : même image, serveur des outils get_points et grant_gesture (port 8105)
+ENV PORT=9005
+EXPOSE 9005 8105
 WORKDIR /src/challenge/loyalty-agent
-CMD ["python", "-m", "loyalty_agent.server"]
+# Sur AgentCore, AGENT_OBSERVABILITY_ENABLED=true lance l'agent sous ADOT (traces vers CloudWatch, module 5.4)
+CMD ["sh", "-c", "if [ \"$AGENT_OBSERVABILITY_ENABLED\" = true ]; then exec opentelemetry-instrument python -m loyalty_agent.server; else exec python -m loyalty_agent.server; fi"]

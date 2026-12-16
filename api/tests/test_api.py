@@ -124,9 +124,26 @@ def test_refus_arrive_dans_la_conversation(client):
 
 def test_ports_configurables(monkeypatch):
     monkeypatch.delenv("DEV_PORT_BASE", raising=False)
-    assert devstack.dev_ports() == {"mcp": 8100, "orders": 9001, "knowledge": 9002, "refund": 9003, "analyst": 9004}
+    assert devstack.dev_ports() == {"mcp": 8100, "orders": 9001, "knowledge": 9002, "refund": 9003, "analyst": 9004,
+                                    "loyalty_tools": 8105, "loyalty": 9005}
     monkeypatch.setenv("DEV_PORT_BASE", "9010")
-    assert devstack.dev_ports() == {"mcp": 9110, "orders": 9011, "knowledge": 9012, "refund": 9013, "analyst": 9014}
+    assert devstack.dev_ports() == {"mcp": 9110, "orders": 9011, "knowledge": 9012, "refund": 9013, "analyst": 9014,
+                                    "loyalty_tools": 9115, "loyalty": 9015}
+
+
+def test_fidelite_geste_et_validation(client):
+    """Défi final (module 18) : geste de 15 € accordé par l'agent, 50 € en validation humaine, sans appel d'outil."""
+    r = client.post("/chat/sync", json={"customer_id": "C001",
+                                        "message": "Ma commande est arrivée en retard, vous pouvez faire un geste ?"}).json()
+    assert r["intent"] == "loyalty" and "15.00 €" in r["answer"] and not r["pending_approval"]
+    assert any(s.get("step") == "tool" and s.get("name") == "grant_gesture" for s in r["trace"])
+    r = client.post("/chat/sync", json={"customer_id": "C001", "message": "Je veux un geste de 50 euros"}).json()
+    assert r["pending_approval"] and "conseiller" in r["answer"]
+    assert not any(s.get("step") == "tool" for s in r["trace"])
+    pending = [p for p in client.get("/approvals").json() if p["thread_id"] == r["thread_id"]]
+    assert pending[0]["type"] == "loyalty_gesture" and pending[0]["amount"] == 50
+    done = client.post(f"/approvals/{r['thread_id']}", json={"approved": True, "comment": ""}).json()
+    assert "50.00 €" in done["answer"] and "conseiller a validé" in done["answer"]
 
 
 def _remote(monkeypatch):
