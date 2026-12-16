@@ -137,6 +137,12 @@ def aws_agents() -> dict[str, dict]:
 
 def azure_agents() -> dict[str, dict]:
     """Agents du projet Foundry, et leur identité d'agent Entra (Agent ID) avec ses propriétaires."""
+    if not os.getenv("AZURE_AI_ACCOUNT"):   # ressource et projet Foundry du groupe (Terraform : shopassist-tf)
+        acc = az("cognitiveservices", "account", "list", "-g", RG, "--query", "[0].{n:name,id:id}")
+        projects = az("rest", "--method", "get", "--url",
+                      f"https://management.azure.com{acc['id']}/projects?api-version=2025-06-01").get("value", [])
+        os.environ["AZURE_AI_ACCOUNT"] = acc["n"]
+        os.environ["AZURE_AI_PROJECT"] = projects[0]["name"].split("/")[-1] if projects else "shopassist-dev"
     sys.path.insert(0, str(ROOT / "scripts" / "azure"))
     import manual6  # noqa: E402  (API Foundry déjà écrite au module 6)
     found = {}
