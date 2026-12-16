@@ -525,6 +525,12 @@ def audit(args) -> None:
         say("  aucune")
 
 
+def registry_entries(project: str) -> list[dict]:
+    """Inscriptions Agent Registry du projet (hors agents fournis par Google)."""
+    items = gcloud("agent-registry", "agents", "list", f"--location={GCP_REGION}", f"--project={project}") or []
+    return [i for i in items if "googleapis.com:locations:global" not in json.dumps(i)]
+
+
 def gcp_reasoning_engines(project: str) -> list[str]:
     """Agents déployés sur Agent Runtime (API reasoningEngines de Vertex AI)."""
     import urllib.request
@@ -619,6 +625,12 @@ def teardown_check(_args) -> None:
     say(f"  {'OK ' if not engines else '!! '} agents Agent Runtime : {len(engines)}" + (f" ({', '.join(engines[:3])})" if engines else ""))
     left += ["GCP agents Agent Runtime"] if engines else []
     try:
+        entries = [e.get("displayName", "?") for e in registry_entries(project)]
+    except RuntimeError:
+        entries = []
+    say(f"  {'OK ' if not entries else '!! '} inscriptions Agent Registry : {len(entries)}" + (f" ({', '.join(entries[:2])})" if entries else ""))
+    left += ["GCP inscriptions Agent Registry"] if entries else []
+    try:
         buckets = [b["name"] for b in gcloud("storage", "buckets", "list", f"--project={project}") or []
                    if "tfstate" not in b["name"] and "state" not in b["name"]]
     except RuntimeError:
@@ -648,12 +660,15 @@ def leftovers(args) -> None:
                                      method="DELETE", headers=hdr)
         urllib.request.urlopen(req, timeout=60).read()
         say(f"  agent Agent Runtime {e.get('displayName')} : supprimé")
-    for item in gcloud("agent-registry", "agents", "list", f"--location={GCP_REGION}", f"--project={project}") or []:
-        if "googleapis.com:locations:global" in json.dumps(item):
-            continue
-        r = run("gcloud", "agent-registry", "agents", "delete", item["name"], "--quiet")
-        say(f"  inscription Agent Registry {item.get('displayName', '?')} : "
-            + ("supprimée" if r.returncode == 0 else "gérée par Google, retirée avec son agent"))
+    for item in registry_entries(project):
+        ref = ((item.get("attributes") or {}).get("agentregistry.googleapis.com/system/RuntimeReference") or {}).get("uri", "")
+        if "/services/" in ref:   # inscription manuelle (carte A2A) : le service se supprime
+            req = urllib.request.Request("https://agentregistry.googleapis.com/v1/" + ref.split("agentregistry.googleapis.com/")[1],
+                                         method="DELETE", headers=hdr)
+            urllib.request.urlopen(req, timeout=60).read()
+            say(f"  inscription Agent Registry {item.get('displayName', '?')} : inscription manuelle, supprimée")
+        else:
+            say(f"  inscription Agent Registry {item.get('displayName', '?')} : suit son agent Agent Runtime")
     r = run("gcloud", "artifacts", "repositories", "delete", "shopassist", f"--location={GCP_REGION}",
             f"--project={project}", "--quiet")
     say("  dépôt Artifact Registry shopassist : " + ("supprimé" if r.returncode == 0 else "absent"))
