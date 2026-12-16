@@ -582,6 +582,9 @@ def teardown_check(_args) -> None:
         deleted = az("cognitiveservices", "account", "list-deleted")
         say(f"  {'OK ' if not deleted else '!! '} ressources Foundry supprimées mais non purgées : {len(deleted)}")
         left += ["Azure Foundry à purger"] if deleted else []
+        orphans = sum(int(g.split(" ")[2]) for g in entra_orphans())
+        say(f"  {'OK ' if not orphans else '!! '} identités d'agents Entra orphelines : {orphans}")
+        left += ["Entra identités d'agents"] if orphans else []
     except RuntimeError as exc:
         say(f"  illisible ({str(exc)[:70]})")
     say("\nGoogle Cloud")
