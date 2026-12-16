@@ -734,7 +734,7 @@ guardrail-drift:      ## 17.4 Dérive des garde-fous : plan Terraform ciblé sur
 	@for e in aws:module.guardrail azure:module.foundry.azapi_resource.guardrail gcp:module.platform.google_model_armor_template.this; do \
 	  env=$${e%%:*}; target=$${e#*:}; echo "→ $$env : $$target"; \
 	  $(TF)/$$env $(if $(APPLY),apply -auto-approve,plan) -input=false -no-color -target=$$target 2>&1 \
-	    | grep -E "~ (resource|update in-place)|^ *[~+-] .*(strength|level|blocking|enabled|confidence).*->|Plan:|Apply complete|No changes" | sed 's/^      */  /'; done
+	    | grep -E "~ resource|^ *[~+-] (input_strength|confidence_level|blocking|enabled|type += \"PROMPT)|Plan:|Apply complete|No changes" | sed 's/^      */  /'; done
 
 audit-guardrails:     ## 17.4 Qui a modifié les garde-fous ? make audit-guardrails [CLOUD=aws] [HOURS=2]
 	@$(GOV) audit --cloud $(if $(filter aws azure gcp,$(CLOUD)),$(CLOUD),all) --hours $(or $(HOURS),2)
