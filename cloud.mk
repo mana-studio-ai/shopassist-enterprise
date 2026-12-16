@@ -495,7 +495,8 @@ all-down:             ## Détruit les trois backends (garde observabilité, CI/C
 	@for e in multicloud gcp azure aws; do $(TF)/$$e destroy -auto-approve; done
 
 teardown-all:         ## Détruit tout, dans l'ordre (question finale sur les backends de state)
-	@for e in multicloud observability cicd aws azure gcp; do echo "→ $$e"; $(TF)/$$e destroy -auto-approve || exit 1; done
+	@for e in governance multicloud observability cicd aws azure gcp; do echo "→ $$e"; $(TF)/$$e destroy -auto-approve || exit 1; done
+	@$(GOV) teardown-check
 	@read -p "Supprimer aussi les backends de state ? (o/N) " r; [ "$$r" = o ] && scripts/bootstrap-state.sh --delete all || echo "Backends conservés."
 
 # --- Sécurité (module 11) ------------------------------------------------------------------------------
@@ -705,8 +706,30 @@ incident-sessions:    ## Sessions concernées : make incident-sessions FROM=14:0
 gdpr-erase:           ## Droit à l'effacement : make gdpr-erase CUSTOMER=C001
 	$(OPS) --backend $(BACKEND) gdpr-erase --customer $(CUSTOMER)
 
-governance-report:    ## Registre consolidé des agents (propriétaire, évaluations, revues d'accès)
-	$(PY) scripts/governance_report.py
+# --- Gouvernance (module 17) ----------------------------------------------------------------------------
+GOV = AWS_PROFILE=$(AWS_PROFILE) AWS_REGION=$(AWS_REGION) $(PY) scripts/governance.py
+
+agent-sheet:          ## 17.1 Fiche d'un agent : make agent-sheet AGENT=refund
+	@$(GOV) sheet $(or $(AGENT),orders)
+
+governance-report:    ## 17.2 Registre consolidé ; LIVE=1 le compare aux registres des trois clouds
+	@$(GOV) report $(if $(LIVE),--live)
+
+agent-registries:     ## 17.2 Ce que chaque registre de cloud sait des agents : make agent-registries AGENT=orders
+	@$(GOV) registries $(or $(AGENT),orders)
+
+governance-apply:     ## 17.3 Garde-fous de plateforme des trois clouds (infra/envs/governance)
+	@$(TF)/governance init -input=false -backend-config=../../backend-aws.hcl >/dev/null
+	$(TF)/governance apply -input=false
+
+policy-test:          ## 17.3 Ressource hors UE sur chaque cloud : doit être refusée (make policy-test CLOUD=azure)
+	@$(GOV) policy-test --cloud $(or $(CLOUD),all)
+
+audit-guardrails:     ## 17.4 Qui a modifié les garde-fous ? make audit-guardrails [CLOUD=aws] [HOURS=2]
+	@$(GOV) audit --cloud $(or $(CLOUD),all) --hours $(or $(HOURS),2)
+
+teardown-check:       ## 17.5 Ce qui reste (et coûte) après make teardown-all
+	@$(GOV) teardown-check
 
 manifests-check:      ## Vérifie les manifestes d'agents (empreinte du prompt, version de la carte)
 	$(PY) scripts/check_manifests.py

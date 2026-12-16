@@ -12,6 +12,8 @@ provider "aws" {
 locals {
   tags = { Project = var.project, Environment = var.environment, ManagedBy = "terraform" }
   name = "${var.project}-${var.environment}"
+  # Registre des agents (module 17) : la fiche fournit le propriétaire, étiqueté sur chaque runtime
+  owners = { for k, v in yamldecode(file("${path.module}/../../../config/governance.yaml")).agents : k => v.owner }
   components = {
     orchestrator = "core/orchestrator/Dockerfile"
     orders       = "agents/orders-strands/Dockerfile"
@@ -74,6 +76,7 @@ module "carrier" {
 
 module "agentcore" {
   source                 = "../../modules/aws/agentcore"
+  owners                 = local.owners
   project                = var.project
   environment            = var.environment
   images                 = local.runtimes
@@ -107,6 +110,7 @@ module "agentcore" {
 # runtimes et API séparés. En entreprise, c'est un autre compte AWS avec le même code Terraform.
 module "agentcore_staging" {
   source               = "../../modules/aws/agentcore"
+  owners                 = local.owners
   count                = var.staging ? 1 : 0
   project              = var.project
   environment          = "staging"
