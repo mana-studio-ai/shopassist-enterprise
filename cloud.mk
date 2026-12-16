@@ -742,7 +742,7 @@ guardrail-drift:      ## 17.4 Dérive des garde-fous : plan Terraform ciblé sur
 	    | grep -E "~ resource|^ *[~+-] (input_strength|confidence_level|blocking|enabled|type += \"PROMPT)|Plan:|Apply complete|No changes" | sed 's/^      */  /'; done
 
 audit-guardrails:     ## 17.4 Qui a modifié les garde-fous ? make audit-guardrails [CLOUD=aws] [HOURS=2]
-	@$(GOV) audit --cloud $(if $(filter aws azure gcp,$(CLOUD)),$(CLOUD),all) --hours $(or $(HOURS),2)
+	@$(GOV) audit --cloud $(if $(filter aws azure gcp,$(CLOUD)),$(CLOUD),all) --hours $(or $(HOURS),2) $(if $(WINDOW),--window $(WINDOW))
 
 teardown-leftovers:   ## 17.5 Supprime ce que Terraform ne voit pas (agents par script, images, buckets, identités orphelines)
 	@$(GOV) leftovers
