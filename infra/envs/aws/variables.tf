@@ -79,5 +79,5 @@ variable "orchestrator_extra_env" {
 variable "enable_loyalty" {
   description = "Défi final (module 18) : déploie l'agent Fidélité, ses outils, sa cible de passerelle et ses politiques"
   type        = bool
-  default     = false
+  default     = true
 }

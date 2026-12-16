@@ -105,6 +105,11 @@ aws-policy-attach:    ## 5.2 Attache le moteur à la passerelle : make aws-polic
 aws-policy-decisions: ## 5.2 Dernières décisions de Policy (allow, deny, would deny)
 	$(MANUAL5) policy-decisions
 
+aws-loyalty-up:       ## 18.2 Plan puis apply de l'agent Fidélité sur la pile AWS (module loyalty_agent)
+	@$(TF)/aws plan -input=false -no-color -var staging=true -target=module.loyalty -out=loyalty.tfplan \
+	  | grep -E "will be created|^Plan:" | sed -E 's/^  # //; s/module\.loyalty\[0\]\.//'
+	@$(TF)/aws apply -input=false -no-color loyalty.tfplan | grep -E "^Apply complete"
+
 aws-loyalty-policy-test: ## 18.2 Politique Cedar de l'agent Fidélité, appelée directement sur la passerelle (jeton de Sarah)
 	@challenge/loyalty-agent/.venv/bin/python scripts/aws/loyalty_check.py
 
