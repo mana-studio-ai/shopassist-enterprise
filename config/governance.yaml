@@ -1,7 +1,87 @@
-# Fiche de chaque agent (module 15.4). Mise à jour par le pipeline (évals, red teaming) et par les revues d'accès.
+# Registre des agents de ShopAssist (modules 15 et 17).
+# La fiche d'un agent est la source de vérité : Terraform en tire les étiquettes Owner et Agent des
+# ressources (AWS, Azure, Google Cloud), et `make governance-report` la compare à ce qui tourne vraiment.
+# Mis à jour par le pipeline (dates d'évaluation et de red teaming) et par les revues d'accès.
+
+roles:
+  security: equipe-securite        # valide les outils, les identités et les garde-fous
+  dpo: dpo                         # valide les données personnelles traitées
+  review_every_days: 90            # revue des accès, par défaut
+
+lifecycle: [proposé, évalué, en service, en revue, retiré]
+
 agents:
-  orchestrator: { cloud: AWS, owner: equipe-support, purpose: "Routage et validation humaine", version: 1.0.0, last_eval: 2026-11-16, last_redteam: 2026-11-16, last_access_review: 2026-10-01 }
-  orders: { cloud: AWS, owner: equipe-support, purpose: "Commandes, suivi, stock (lecture)", version: 1.2.0, last_eval: 2026-11-16, last_redteam: 2026-11-16, last_access_review: 2026-10-01 }
-  refund: { cloud: Azure, owner: equipe-finance, purpose: "Instruction des remboursements", version: 1.0.3, last_eval: 2026-11-16, last_redteam: 2026-11-16, last_access_review: 2026-10-15 }
-  knowledge: { cloud: GCP, owner: equipe-support, purpose: "Politiques et catalogue (RAG)", version: 1.1.0, last_eval: 2026-11-16, last_redteam: 2026-11-16, last_access_review: 2026-10-15 }
-  analyst: { cloud: GCP, owner: equipe-ops, purpose: "Rapports ops (bac à sable)", version: 1.0.0, last_eval: 2026-11-16, last_redteam: 2026-11-16, last_access_review: 2026-08-01 }
+  orchestrator:
+    cloud: aws
+    owner: equipe-support
+    status: en service
+    purpose: Routage des demandes, validation humaine des actions sensibles
+    risk: limité (transparence, article 50)
+    model: eu.amazon.nova-2-lite-v1:0 (routeur eu.amazon.nova-micro-v1:0)
+    identity: rôle d'exécution AgentCore shopassist-dev-orchestrator-runtime
+    tools: [appel A2A des agents]
+    data: [identifiant client, messages de la conversation]
+    version: 1.0.0
+    last_eval: 2026-12-15
+    last_redteam: 2026-12-12
+    last_access_review: 2026-10-01
+
+  orders:
+    cloud: aws
+    owner: equipe-support
+    status: en service
+    purpose: Commandes, suivi de livraison, stock (lecture seule)
+    risk: limité (transparence, article 50)
+    model: eu.amazon.nova-2-lite-v1:0
+    identity: rôle d'exécution AgentCore shopassist-dev-orders-runtime
+    tools: [get_order_status, list_orders, get_tracking, check_stock]
+    data: [commandes du client, adresse de livraison]
+    version: 1.2.0
+    last_eval: 2026-12-15
+    last_redteam: 2026-12-12
+    last_access_review: 2026-10-01
+
+  refund:
+    cloud: azure
+    owner: equipe-finance
+    status: en service
+    purpose: Instruction des remboursements, plafond de 150 €, validation humaine au-delà
+    risk: limité (transparence, article 50)
+    model: chat-main-eu, gpt-5.5 (Foundry, Data Zone UE)
+    identity: identité d'agent Entra (Agent ID) de l'agent Foundry refund
+    tools: [evaluate_refund, get_order_status]
+    data: [commandes du client, montants remboursés]
+    version: 1.0.3
+    last_eval: 2026-12-15
+    last_redteam: 2026-12-12
+    last_access_review: 2026-10-15
+
+  knowledge:
+    cloud: gcp
+    owner: equipe-support
+    status: en service
+    purpose: Politiques de la boutique et catalogue (RAG)
+    risk: limité (transparence, article 50)
+    model: gemini-2.5-flash (europe-west1)
+    identity: identité d'agent Agent Runtime
+    tools: [search_knowledge, search_catalog]
+    data: [aucune donnée personnelle]
+    version: 1.1.0
+    last_eval: 2026-12-15
+    last_redteam: 2026-12-12
+    last_access_review: 2026-10-15
+
+  analyst:
+    cloud: gcp
+    owner: equipe-ops
+    status: en service
+    purpose: Rapports d'exploitation, code exécuté en bac à sable
+    risk: minimal (usage interne)
+    model: gemini-2.5-flash (europe-west1)
+    identity: compte de service shopassist-analyst
+    tools: [run_code]
+    data: [statistiques agrégées, sans donnée personnelle]
+    version: 1.0.0
+    last_eval: 2026-12-15
+    last_redteam: 2026-12-12
+    last_access_review: 2026-08-01

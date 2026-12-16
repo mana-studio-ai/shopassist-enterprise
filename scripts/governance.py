@@ -1,0 +1,457 @@
+"""Gouvernance du parc d'agents (module 17).
+
+    sheet AGENT          fiche d'un agent (config/governance.yaml)
+    report [--live]      registre consolidé ; avec --live, comparé à ce qui tourne sur les trois clouds
+    registries           ce que chaque registre de cloud sait d'un agent (AgentCore, Entra Agent ID, Agent Registry)
+    policy-test          tente de créer une ressource hors de l'UE sur chaque cloud : elle doit être refusée
+    audit                qui a modifié les garde-fous ? (CloudTrail, journal d'activité Azure, Cloud Audit Logs)
+    teardown-check       ce qui reste (et coûte) après make teardown-all
+
+Rien d'identifiant n'est affiché : numéros de compte, abonnements, GUID et e-mails sont masqués.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+GOV = yaml.safe_load((ROOT / "config" / "governance.yaml").read_text())
+AGENTS: dict = GOV["agents"]
+ROLES: dict = GOV.get("roles", {})
+CLOUD_NAMES = {"aws": "AWS", "azure": "Azure", "gcp": "Google Cloud"}
+AWS_REGION = os.getenv("AWS_REGION", "eu-central-1")
+AWS_PROFILE = os.getenv("AWS_PROFILE", "formation")
+RG = os.getenv("AZURE_RG", "rg-shopassist-dev")
+GCP_REGION = os.getenv("GCP_REGION", "europe-west1")
+PREFIX = os.getenv("AGENTCORE_PREFIX", "shopassist_dev_")
+
+_ACCOUNT = re.compile(r"(?<![\d.])\d{12}(?!\d)")
+_GUID = re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", re.I)
+_EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+_SUB = re.compile(r"/subscriptions/[^/\s\"']+", re.I)
+_IP = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b")
+
+
+def mask(text: str) -> str:
+    text = _SUB.sub("/subscriptions/…", str(text))
+    text = _ACCOUNT.sub("<compte>", text)
+    text = _GUID.sub(lambda m: m.group()[:4] + "…", text)
+    text = _IP.sub("<ip>", text)
+    return _EMAIL.sub("<utilisateur>", text)
+
+
+def say(text: str = "") -> None:
+    print(mask(text), flush=True)
+
+
+def table(rows: list[list], headers: list[str]) -> None:
+    cells = [headers] + [[str(c) for c in r] for r in rows]
+    widths = [max(len(r[i]) for r in cells) for i in range(len(headers))]
+    fmt = "  ".join(f"{{:<{w}}}" for w in widths)
+    say(fmt.format(*headers))
+    say("  ".join("-" * w for w in widths))
+    for r in cells[1:]:
+        say(fmt.format(*r))
+
+
+def run(*cmd: str, check: bool = False) -> subprocess.CompletedProcess:
+    return subprocess.run(list(cmd), capture_output=True, text=True, check=check)
+
+
+def az(*args: str):
+    r = run("az", *args, "-o", "json", "--only-show-errors")
+    if r.returncode:
+        raise RuntimeError(r.stderr.strip().splitlines()[-1] if r.stderr.strip() else "az : échec")
+    return json.loads(r.stdout or "null")
+
+
+def gcloud(*args: str):
+    r = run("gcloud", *args, "--format=json", "--quiet")
+    if r.returncode:
+        raise RuntimeError(r.stderr.strip().splitlines()[-1] if r.stderr.strip() else "gcloud : échec")
+    return json.loads(r.stdout or "null")
+
+
+def gcp_project() -> str:
+    return os.getenv("GOOGLE_CLOUD_PROJECT") or run("gcloud", "config", "get-value", "project").stdout.strip()
+
+
+def boto(service: str, region: str | None = None):
+    import boto3
+    return boto3.Session(profile_name=AWS_PROFILE, region_name=region or AWS_REGION).client(service)
+
+
+def next_review(a: dict) -> date:
+    every = a.get("review_every_days", ROLES.get("review_every_days", 90))
+    return date.fromisoformat(str(a["last_access_review"])) + timedelta(days=every)
+
+
+# --- 17.1 Fiche d'agent ----------------------------------------------------------------------------------
+def sheet(args) -> None:
+    a = AGENTS.get(args.agent)
+    if not a:
+        raise SystemExit(f"Agent inconnu : {args.agent} (agents : {', '.join(AGENTS)})")
+    review = next_review(a)
+    late = (date.today() - review).days
+    rows = [
+        ("Finalité", a["purpose"]), ("Cloud", CLOUD_NAMES[a["cloud"]]), ("Statut", a["status"]),
+        ("Propriétaire", a["owner"]), ("Sécurité", ROLES.get("security", "?")), ("DPO", ROLES.get("dpo", "?")),
+        ("Risque (AI Act)", a["risk"]), ("Modèle", a["model"]), ("Identité", a["identity"]),
+        ("Outils", ", ".join(a["tools"])), ("Données", ", ".join(a["data"])), ("Version", a["version"]),
+        ("Dernière évaluation", a["last_eval"]), ("Dernier red teaming", a["last_redteam"]),
+        ("Revue des accès", f"{a['last_access_review']} → prochaine le {review}"
+                            + (f" (en retard de {late} jours)" if late > 0 else "")),
+    ]
+    say(f"Fiche de l'agent {args.agent}")
+    width = max(len(k) for k, _ in rows)
+    for k, v in rows:
+        say(f"  {k:<{width}}  {v}")
+
+
+# --- 17.2 Registres --------------------------------------------------------------------------------------
+def aws_agents() -> dict[str, dict]:
+    """Runtimes AgentCore du projet et leurs étiquettes Owner et Agent."""
+    ctl, found, token = boto("bedrock-agentcore-control"), {}, None
+    while True:
+        page = ctl.list_agent_runtimes(**({"nextToken": token} if token else {}))
+        for rt in page.get("agentRuntimes", []):
+            name = rt["agentRuntimeName"]
+            if not name.startswith(PREFIX) or name.startswith(PREFIX + "mcp_"):   # les serveurs MCP ont leur registre d'outils
+                continue
+            tags = ctl.list_tags_for_resource(resourceArn=rt["agentRuntimeArn"]).get("tags", {})
+            agent = tags.get("Agent") or name[len(PREFIX):]
+            found[agent] = {"owner": tags.get("Owner", "—"), "where": "AgentCore Runtime",
+                            "version": rt.get("agentRuntimeVersion", "?"), "status": rt.get("status", "?")}
+        token = page.get("nextToken")
+        if not token:
+            return found
+
+
+def azure_agents() -> dict[str, dict]:
+    """Agents du projet Foundry, et leur identité d'agent Entra (Agent ID) avec ses propriétaires."""
+    sys.path.insert(0, str(ROOT / "scripts" / "azure"))
+    import manual6  # noqa: E402  (API Foundry déjà écrite au module 6)
+    found = {}
+    for agent in (manual6.project_call("get", "/agents") or {}).get("data", []):
+        name = agent.get("name", "?")
+        principal = (agent.get("instance_identity") or {}).get("principal_id") or manual6._find(
+            agent, "principal_id", "principalId", "agent_identity_id")
+        owner = "—"
+        if principal:
+            try:
+                sp = az("rest", "--method", "get", "--url",
+                        f"https://graph.microsoft.com/beta/servicePrincipals/{principal}?$select=displayName,tags")
+                owner = next((t.split("=", 1)[1] for t in sp.get("tags", []) if t.startswith("Owner=")), "—")
+            except RuntimeError:
+                pass
+        found[name] = {"owner": owner, "where": "Foundry + Entra Agent ID" if principal else "Foundry",
+                       "version": str(manual6._find(agent, "version") or "?"), "status": "?"}
+    return found
+
+
+def gcp_agents() -> dict[str, dict]:
+    """Agents enregistrés dans Agent Registry (les agents d'Agent Runtime s'y inscrivent seuls)."""
+    found = {}
+    for loc in (GCP_REGION, "eu", "global"):
+        try:
+            items = gcloud("agent-registry", "agents", "list", f"--location={loc}", f"--project={gcp_project()}")
+        except RuntimeError:
+            continue
+        for item in items or []:
+            text = json.dumps(item).lower()
+            name = next((n for n in AGENTS if n in text), item.get("displayName") or item.get("name", "?").split("/")[-1])
+            labels = item.get("labels") or {}
+            found.setdefault(name, {"owner": labels.get("owner", "—"), "where": f"Agent Registry ({loc})",
+                                    "version": item.get("version", "?"), "status": "?"})
+    return found
+
+
+def discover() -> dict[str, dict[str, dict]]:
+    live = {}
+    for cloud, fn in (("aws", aws_agents), ("azure", azure_agents), ("gcp", gcp_agents)):
+        try:
+            live[cloud] = fn()
+        except Exception as exc:  # un cloud injoignable ne doit pas masquer les deux autres
+            say(f"  {CLOUD_NAMES[cloud]} : registre illisible ({str(exc)[:80]})")
+            live[cloud] = None
+    return live
+
+
+def report(args) -> None:
+    today = date.today()
+    if not args.live:
+        rows, late = [], 0
+        for name, a in AGENTS.items():
+            review = next_review(a)
+            late += review < today
+            rows.append([name, CLOUD_NAMES[a["cloud"]], a["owner"], a["version"], a["last_eval"],
+                         f"{review}{'  EN RETARD' if review < today else ''}"])
+        table(rows, ["Agent", "Cloud", "Propriétaire", "Version", "Évaluation", "Prochaine revue"])
+        say(f"\n{late} revue(s) d'accès en retard.")
+        return
+    say("Registre déclaré (config/governance.yaml) comparé aux registres des trois clouds")
+    live = discover()
+    names = list(AGENTS) + sorted({n for c in live.values() if c for n in c} - set(AGENTS))
+    rows, gaps = [], []
+    for name in names:
+        a = AGENTS.get(name)
+        row = [name, CLOUD_NAMES[a["cloud"]] if a else "—"]
+        for cloud in ("aws", "azure", "gcp"):
+            got = (live.get(cloud) or {}).get(name)
+            if live.get(cloud) is None:
+                row.append("?")
+            elif not got:
+                row.append("·")
+                if a and a["cloud"] == cloud:
+                    gaps.append(f"{name} : déclaré sur {CLOUD_NAMES[cloud]}, introuvable dans son registre")
+            else:
+                row.append(f"oui ({got['owner']})")
+                if not a:
+                    gaps.append(f"{name} : tourne sur {CLOUD_NAMES[cloud]} sans fiche (agent fantôme)")
+                elif a["cloud"] != cloud:
+                    gaps.append(f"{name} : copie sur {CLOUD_NAMES[cloud]} hors registre (à retirer ou à déclarer)")
+                elif got["owner"] not in ("—", a["owner"]):
+                    gaps.append(f"{name} : propriétaire {got['owner']} sur {CLOUD_NAMES[cloud]}, {a['owner']} dans la fiche")
+        if a and next_review(a) < today:
+            gaps.append(f"{name} : revue des accès en retard de {(today - next_review(a)).days} jours ({a['owner']})")
+        rows.append(row)
+    table(rows, ["Agent", "Déclaré", "AWS", "Azure", "Google Cloud"])
+    say(f"\n{len(gaps)} écart(s) :" if gaps else "\nAucun écart.")
+    for g in gaps:
+        say(f"  - {g}")
+
+
+def registries(args) -> None:
+    """Ce que chaque registre de cloud sait d'un même agent."""
+    name = args.agent
+    say(f"AWS · AgentCore Runtime · {PREFIX}{name}")
+    try:
+        ctl = boto("bedrock-agentcore-control")
+        rt = next(r for r in ctl.list_agent_runtimes()["agentRuntimes"] if r["agentRuntimeName"] == PREFIX + name)
+        d = ctl.get_agent_runtime(agentRuntimeId=rt["agentRuntimeId"])
+        tags = ctl.list_tags_for_resource(resourceArn=rt["agentRuntimeArn"]).get("tags", {})
+        say(f"  version {d.get('agentRuntimeVersion')} · {d.get('status')} · rôle {d['roleArn'].split('/')[-1]}")
+        say("  étiquettes : " + ", ".join(f"{k}={v}" for k, v in sorted(tags.items())))
+    except Exception as exc:
+        say(f"  introuvable ({str(exc)[:70]})")
+    say("\nAzure · Entra Agent ID · identités d'agents du locataire")
+    try:
+        data = az("rest", "--method", "get", "--url",
+                  "https://graph.microsoft.com/beta/servicePrincipals/microsoft.graph.agentIdentity"
+                  "?$select=displayName,accountEnabled,createdDateTime,tags&$top=50")
+        for sp in data.get("value", []):
+            tags = ", ".join(sp.get("tags") or []) or "aucune étiquette"
+            say(f"  {sp['displayName']} · active={sp.get('accountEnabled')} · créée le {sp.get('createdDateTime', '?')[:10]} · {tags}")
+        if not data.get("value"):
+            say("  aucune identité d'agent")
+    except RuntimeError as exc:
+        say(f"  illisible ({str(exc)[:70]})")
+    say(f"\nGoogle Cloud · Agent Registry · {GCP_REGION}")
+    try:
+        for item in gcloud("agent-registry", "agents", "list", f"--location={GCP_REGION}", f"--project={gcp_project()}") or []:
+            say(f"  {item.get('displayName') or item.get('name', '?').split('/')[-1]} · "
+                f"{item.get('agentId', item.get('urn', ''))[:60]}")
+    except RuntimeError as exc:
+        say(f"  illisible ({str(exc)[:70]})")
+
+
+# --- 17.3 Politiques d'organisation -----------------------------------------------------------------------
+def policy_test(args) -> None:
+    """Une ressource hors de l'UE, sur chaque cloud : la politique doit la refuser. Supprimée si acceptée."""
+    stamp = datetime.now().strftime("%H%M%S")
+    results = []
+    if args.cloud in ("all", "azure"):
+        name = f"shopassistus{stamp}"
+        say(f"Azure : compte de stockage {name} en eastus (groupe {RG})")
+        r = run("az", "storage", "account", "create", "-n", name, "-g", RG, "-l", "eastus", "--sku", "Standard_LRS",
+                "--only-show-errors", "-o", "none")
+        refused = r.returncode != 0
+        why = next((ln for ln in r.stderr.splitlines() if "RequestDisallowedByPolicy" in ln or "policy" in ln.lower()), r.stderr.strip()[:160])
+        say(f"  → {'REFUSÉ' if refused else 'ACCEPTÉ'} : {why[:150] if refused else 'aucune politique ne s’applique'}")
+        if not refused:
+            run("az", "storage", "account", "delete", "-n", name, "-g", RG, "--yes")
+        results.append(refused)
+    if args.cloud in ("all", "gcp"):
+        bucket = f"gs://shopassist-us-{stamp}"
+        say(f"\nGoogle Cloud : bucket {bucket} en us-east1")
+        r = run("gcloud", "storage", "buckets", "create", bucket, "--location=us-east1", f"--project={gcp_project()}")
+        refused = r.returncode != 0
+        why = next((ln for ln in r.stderr.splitlines() if "constraint" in ln.lower() or "location" in ln.lower()), r.stderr.strip()[:160])
+        say(f"  → {'REFUSÉ' if refused else 'ACCEPTÉ'} : {why[:150] if refused else 'aucune politique ne s’applique'}")
+        if not refused:
+            run("gcloud", "storage", "buckets", "delete", bucket, "--quiet")
+        results.append(refused)
+    if args.cloud in ("all", "aws"):
+        bucket = f"shopassist-us-{stamp}"
+        say(f"\nAWS : bucket S3 {bucket} en us-east-1 (session de l'équipe projet, garde-fou de région)")
+        try:
+            s3 = guarded_session().client("s3", region_name="us-east-1")
+            s3.create_bucket(Bucket=bucket)
+            say("  → ACCEPTÉ : aucune politique ne s’applique")
+            s3.delete_bucket(Bucket=bucket)
+            results.append(False)
+        except Exception as exc:
+            msg = str(exc)
+            say(f"  → REFUSÉ : {msg[msg.find('AccessDenied'):][:150] if 'AccessDenied' in msg else msg[:150]}")
+            results.append(True)
+    say(f"\n{sum(results)}/{len(results)} création(s) hors UE refusée(s).")
+
+
+def guarded_session():
+    """Session de l'équipe projet : rôle shopassist-equipe-projet, soumis au garde-fou de région (infra/envs/governance)."""
+    import boto3
+    base = boto3.Session(profile_name=AWS_PROFILE, region_name=AWS_REGION)
+    account = base.client("sts").get_caller_identity()["Account"]
+    creds = base.client("sts").assume_role(RoleArn=f"arn:aws:iam::{account}:role/shopassist-equipe-projet",
+                                           RoleSessionName="policy-test")["Credentials"]
+    return boto3.Session(aws_access_key_id=creds["AccessKeyId"], aws_secret_access_key=creds["SecretAccessKey"],
+                         aws_session_token=creds["SessionToken"], region_name=AWS_REGION)
+
+
+# --- 17.4 Audit ------------------------------------------------------------------------------------------
+def who(principal: str) -> str:
+    """Personne (session SSO ou utilisateur Entra/Google) ou machine (rôle, identité de pipeline)."""
+    p = principal or "?"
+    if "AWSReservedSSO" in p or _EMAIL.search(p):
+        return "personne : <utilisateur> (connexion SSO)"
+    if "github" in p.lower() or "cicd" in p.lower() or "pipeline" in p.lower():
+        return f"pipeline : {p.split('/')[-2] if p.count('/') >= 2 else p}"
+    return f"identité : {p.split('/')[-1]}"
+
+
+def audit(args) -> None:
+    since = datetime.now(timezone.utc) - timedelta(hours=args.hours)
+    rows = []
+    if args.cloud in ("all", "aws"):
+        ct = boto("cloudtrail")
+        for ev_name in ("UpdateGuardrail", "CreateGuardrailVersion", "DeleteGuardrail"):
+            for ev in ct.lookup_events(LookupAttributes=[{"AttributeKey": "EventName", "AttributeValue": ev_name}],
+                                       StartTime=since).get("Events", []):
+                detail = json.loads(ev["CloudTrailEvent"])
+                ui = detail.get("userIdentity", {})
+                principal = (ui.get("sessionContext", {}).get("sessionIssuer", {}) or {}).get("arn") or ui.get("arn", "?")
+                params = detail.get("requestParameters") or {}
+                change = ""
+                for f in (params.get("contentPolicyConfig") or {}).get("filtersConfig", []):
+                    if f.get("type") == "PROMPT_ATTACK":
+                        change = f"PROMPT_ATTACK entrée={f.get('inputStrength')}"
+                rows.append([ev["EventTime"].astimezone().strftime("%d/%m %H:%M:%S"), "AWS CloudTrail", ev_name,
+                             who(principal), change or detail.get("userAgent", "")[:28]])
+    if args.cloud in ("all", "azure"):
+        start = since.strftime("%Y-%m-%dT%H:%M:%SZ")
+        for ev in az("monitor", "activity-log", "list", "-g", RG, "--start-time", start,
+                     "--query", "[?contains(operationName.value, 'raiPolicies')]") or []:
+            if ev.get("status", {}).get("value") not in ("Succeeded", "Started"):
+                continue
+            caller = ev.get("caller", "?")
+            kind = "personne : <utilisateur> (Entra)" if _EMAIL.search(caller) else "identité : " + caller[:8] + "…"
+            rows.append([datetime.fromisoformat(ev["eventTimestamp"].replace("Z", "+00:00")).astimezone().strftime("%d/%m %H:%M:%S"),
+                         "Azure journal d'activité", ev["operationName"]["value"].split("/")[-1],
+                         kind, ev.get("resourceId", "").split("/")[-1]])
+    if args.cloud in ("all", "gcp"):
+        flt = ('protoPayload.serviceName="modelarmor.googleapis.com" AND protoPayload.methodName:"Template" '
+               f'AND timestamp>="{since.strftime("%Y-%m-%dT%H:%M:%SZ")}"')
+        for ev in gcloud("logging", "read", flt, f"--project={gcp_project()}", "--limit=20") or []:
+            pp = ev.get("protoPayload", {})
+            if pp.get("methodName", "").endswith(("GetTemplate", "ListTemplates")):
+                continue
+            principal = pp.get("authenticationInfo", {}).get("principalEmail", "?")
+            kind = ("identité : " + principal.split("@")[0]) if "gserviceaccount" in principal else "personne : <utilisateur> (Google)"
+            mask_fields = ",".join((pp.get("request") or {}).get("updateMask", "").split(",")[:2]) if isinstance(pp.get("request"), dict) else ""
+            rows.append([datetime.fromisoformat(ev["timestamp"].replace("Z", "+00:00")[:26] + "+00:00" if "." in ev["timestamp"] else ev["timestamp"].replace("Z", "+00:00")).astimezone().strftime("%d/%m %H:%M:%S"),
+                         "GCP Cloud Audit Logs", pp.get("methodName", "?").split(".")[-1], kind,
+                         mask_fields or pp.get("resourceName", "").split("/")[-1]])
+    rows.sort(key=lambda r: r[0])
+    say(f"Modifications des garde-fous depuis {args.hours} h")
+    if rows:
+        table(rows, ["Quand", "Journal", "Action", "Qui", "Détail"])
+    else:
+        say("  aucune")
+
+
+# --- 17.5 Démonter proprement ------------------------------------------------------------------------------
+def teardown_check(_args) -> None:
+    """Ce qui reste après la destruction, et ce qui continue de coûter."""
+    left = []
+    say("AWS (eu-central-1)")
+    checks = [
+        ("runtimes AgentCore", lambda: [r["agentRuntimeName"] for r in boto("bedrock-agentcore-control").list_agent_runtimes()["agentRuntimes"]]),
+        ("dépôts ECR", lambda: [r["repositoryName"] for r in boto("ecr").describe_repositories()["repositories"]]),
+        ("services ECS", lambda: [a.split("/")[-1] for a in boto("ecs").list_clusters()["clusterArns"]]),
+        ("garde-fous Bedrock", lambda: [g["name"] for g in boto("bedrock").list_guardrails()["guardrails"]]),
+        ("bases de connaissances", lambda: [k["name"] for k in boto("bedrock-agent").list_knowledge_bases()["knowledgeBaseSummaries"]]),
+        ("clés KMS actives", lambda: [k["KeyId"][:4] for k in boto("kms").list_keys()["Keys"]
+                                     if boto("kms").describe_key(KeyId=k["KeyId"])["KeyMetadata"]["KeyState"] == "Enabled"
+                                     and boto("kms").describe_key(KeyId=k["KeyId"])["KeyMetadata"]["KeyManager"] == "CUSTOMER"]),
+        ("groupes de journaux", lambda: [g["logGroupName"] for g in boto("logs").describe_log_groups(logGroupNamePrefix="/aws/bedrock-agentcore")["logGroups"]]),
+    ]
+    for label, fn in checks:
+        try:
+            items = fn()
+        except Exception as exc:
+            items = [f"illisible : {str(exc)[:50]}"]
+        say(f"  {'OK ' if not items else '!! '} {label} : {len(items)}" + (f" ({', '.join(map(str, items[:3]))})" if items else ""))
+        left += [f"AWS {label}"] if items else []
+    say("\nAzure")
+    try:
+        groups = [g["name"] for g in az("group", "list") if "shopassist" in g["name"].lower()]
+        res = az("resource", "list", "-g", RG) if RG in groups else []
+        say(f"  {'OK ' if not res else '!! '} ressources dans {RG} : {len(res)}"
+            + (f" ({', '.join(r['type'].split('/')[-1] for r in res[:3])})" if res else ""))
+        left += ["Azure ressources"] if res else []
+        deleted = az("cognitiveservices", "account", "list-deleted")
+        say(f"  {'OK ' if not deleted else '!! '} ressources Foundry supprimées mais non purgées : {len(deleted)}")
+        left += ["Azure Foundry à purger"] if deleted else []
+    except RuntimeError as exc:
+        say(f"  illisible ({str(exc)[:70]})")
+    say("\nGoogle Cloud")
+    project = gcp_project()
+    gchecks = [
+        ("services Cloud Run", ["run", "services", "list", f"--region={GCP_REGION}"]),
+        ("agents Agent Runtime", ["ai", "reasoning-engines", "list", f"--region={GCP_REGION}"]),
+        ("instances Spanner", ["spanner", "instances", "list"]),
+        ("dépôts Artifact Registry", ["artifacts", "repositories", "list", f"--location={GCP_REGION}"]),
+    ]
+    for label, cmd in gchecks:
+        try:
+            items = gcloud(*cmd, f"--project={project}") or []
+        except RuntimeError as exc:
+            items = [] if "not enabled" in str(exc) or "SERVICE_DISABLED" in str(exc) else [f"illisible : {str(exc)[:40]}"]
+        say(f"  {'OK ' if not items else '!! '} {label} : {len(items)}")
+        left += [f"GCP {label}"] if items else []
+    try:
+        buckets = [b["name"] for b in gcloud("storage", "buckets", "list", f"--project={project}") or []
+                   if "tfstate" not in b["name"] and "state" not in b["name"]]
+    except RuntimeError:
+        buckets = []
+    say(f"  {'OK ' if not buckets else '!! '} buckets (hors state Terraform) : {len(buckets)}")
+    left += ["GCP buckets"] if buckets else []
+    say(f"\n{'Rien ne reste.' if not left else str(len(left)) + ' point(s) à vérifier : ' + ', '.join(left)}")
+    say("Conservés volontairement : backends de state Terraform, budgets et leurs alertes.")
+
+
+def main() -> int:
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("sheet"); s.add_argument("agent"); s.set_defaults(fn=sheet)
+    s = sub.add_parser("report"); s.add_argument("--live", action="store_true"); s.set_defaults(fn=report)
+    s = sub.add_parser("registries"); s.add_argument("agent", nargs="?", default="orders"); s.set_defaults(fn=registries)
+    s = sub.add_parser("policy-test"); s.add_argument("--cloud", default="all"); s.set_defaults(fn=policy_test)
+    s = sub.add_parser("audit"); s.add_argument("--cloud", default="all"); s.add_argument("--hours", type=int, default=2)
+    s.set_defaults(fn=audit)
+    s = sub.add_parser("teardown-check"); s.set_defaults(fn=teardown_check)
+    args = p.parse_args()
+    args.fn(args)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
