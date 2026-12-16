@@ -247,9 +247,13 @@ def registries(args) -> None:
         data = az("rest", "--method", "get", "--url",
                   "https://graph.microsoft.com/beta/servicePrincipals/microsoft.graph.agentIdentity"
                   "?$select=displayName,accountEnabled,createdDateTime,tags&$top=50")
+        rows = []
         for sp in data.get("value", []):
-            tags = ", ".join(sp.get("tags") or []) or "aucune étiquette"
-            say(f"  {sp['displayName']} · active={sp.get('accountEnabled')} · créée le {sp.get('createdDateTime', '?')[:10]} · {tags}")
+            tags = dict(t.split(":", 1) for t in sp.get("tags") or [] if ":" in t)
+            rows.append([tags.get("agentName", sp["displayName"]), tags.get("accountName", "?"), tags.get("projectName", "?"),
+                         "oui" if sp.get("accountEnabled") else "non", (sp.get("createdDateTime") or "?")[:10]])
+        if rows:
+            table(sorted(rows, key=lambda r: (r[1], r[2], r[0])), ["Agent", "Ressource Foundry", "Projet", "Active", "Créée le"])
         if not data.get("value"):
             say("  aucune identité d'agent")
     except RuntimeError as exc:
