@@ -495,7 +495,12 @@ all-down:             ## Détruit les trois backends (garde observabilité, CI/C
 	@for e in multicloud gcp azure aws; do $(TF)/$$e destroy -auto-approve; done
 
 teardown-all:         ## Détruit tout, dans l'ordre (question finale sur les backends de state)
-	@for e in governance multicloud observability cicd aws azure gcp; do echo "→ $$e"; $(TF)/$$e destroy -auto-approve || exit 1; done
+	@for e in governance multicloud observability cicd aws azure gcp; do \
+	  case $$e in observability|azure) b=azure;; gcp) b=gcp;; *) b=aws;; esac; \
+	  printf "→ %-14s" $$e; start=$$(date +%s); \
+	  res=$$( { $(TF)/$$e init -input=false -backend-config=../../backend-$$b.hcl >/dev/null 2>&1 && \
+	            $(TF)/$$e destroy -auto-approve -input=false -no-color 2>&1; } | grep -E "^Destroy complete|^Error:" | head -1 ); \
+	  echo "$${res:-état vide} ($$(( ($$(date +%s) - start) / 60 )) min)"; done
 	@$(GOV) teardown-check
 	@read -p "Supprimer aussi les backends de state ? (o/N) " r; [ "$$r" = o ] && scripts/bootstrap-state.sh --delete all || echo "Backends conservés."
 
@@ -738,6 +743,9 @@ guardrail-drift:      ## 17.4 Dérive des garde-fous : plan Terraform ciblé sur
 
 audit-guardrails:     ## 17.4 Qui a modifié les garde-fous ? make audit-guardrails [CLOUD=aws] [HOURS=2]
 	@$(GOV) audit --cloud $(if $(filter aws azure gcp,$(CLOUD)),$(CLOUD),all) --hours $(or $(HOURS),2)
+
+teardown-leftovers:   ## 17.5 Supprime ce que Terraform ne voit pas (agents par script, images, buckets, identités orphelines)
+	@$(GOV) leftovers
 
 teardown-check:       ## 17.5 Ce qui reste (et coûte) après make teardown-all
 	@$(GOV) teardown-check
