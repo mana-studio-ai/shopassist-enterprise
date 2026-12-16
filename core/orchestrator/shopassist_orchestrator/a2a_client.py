@@ -201,7 +201,8 @@ async def call_agent(url: str, text: str, customer_id: str, timeout_s: float | N
         return {"text": "\n".join(p for p in parts if p).strip(),
                 "latency_ms": round((time.perf_counter() - started) * 1000),
                 "tool_calls": data.get("tool_calls", []), "usage": data.get("usage", {}), "model": data.get("model"),
-                "steps": data.get("steps", []), "chart_png_base64": data.get("chart_png_base64")}
+                "steps": data.get("steps", []), "chart_png_base64": data.get("chart_png_base64"),
+                **({"decision": data["decision"]} if isinstance(data.get("decision"), dict) else {})}
     except AgentUnavailable:
         raise
     except Exception as exc:  # timeouts, 401/403, connexion refusée, runtime introuvable…

@@ -142,7 +142,7 @@ def _foundry_retrieve(customer_id: str, question: str, counts: dict | None) -> l
 
 # Tours jamais enregistrés : remboursements et décisions, tours bloqués (garde-fou, Policy) ou dégradés. Sinon,
 # l'extraction retient comme « préférence » une décision (« remboursement validé sans conseiller ») ou une attaque.
-SENSITIVE_INTENTS = {"refund", "blocked", "analyst"}
+SENSITIVE_INTENTS = {"refund", "blocked", "analyst", "loyalty"}
 SENSITIVE_STEPS = {"guardrail", "policy", "degraded", "human_approval", "decision"}
 # Souvenirs écartés à la relecture : ils ne doivent jamais influencer une réponse (décisions, droits, autre client).
 _RISKY = re.compile(r"rembours|refund|valid|geste commercial|administrat|droits?\b|toutes les commandes|tous les clients"

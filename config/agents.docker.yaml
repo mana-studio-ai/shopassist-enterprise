@@ -3,3 +3,4 @@ agents:
   knowledge: { url: "http://knowledge:9002", protocol: "1.0" }
   refund:    { url: "http://refund:9003", protocol: "1.0" }
   analyst:   { url: "http://analyst:9004", protocol: "1.0" }
+  loyalty:   { url: "http://loyalty:9005", protocol: "1.0" }

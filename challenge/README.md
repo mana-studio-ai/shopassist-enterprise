@@ -1,4 +1,4 @@
-# Défi final — l'agent Fidélité (module 16)
+# Défi final — l'agent Fidélité (module 18)
 
 Le code de l'agent est fourni dans `loyalty-agent/`. Tout le reste est à toi, sur le cloud de ton choix.
 
@@ -20,9 +20,16 @@ Le code de l'agent est fourni dans `loyalty-agent/`. Tout le reste est à toi, s
 
 ## Lancer l'agent en local
 ```bash
-cd challenge/loyalty-agent && uv venv && uv pip install -e ".[test]" --prerelease=allow && .venv/bin/python -m pytest -q
-.venv/bin/python -m loyalty_agent.server        # port 9005
+make test-loyalty
+make scenarios                                  # pile locale complète, agent Fidélité compris (ports 8105, 9005)
 ```
 
-Une solution de référence pour AWS est dans `infra/modules/aws/loyalty_agent/` et `policies/cedar/loyalty.cedar`.
+## La correction (AWS)
 Regarde-la seulement après avoir essayé.
+- `loyalty-agent/` : l'agent A2A et, dans la même image (`LOYALTY_MODE=mcp`), le serveur de ses outils.
+- `core/orchestrator` : intention `loyalty`, validation humaine au-delà de 20 € (`interrupt`).
+- `infra/modules/aws/loyalty_agent/` : deux runtimes, deux rôles, la cible `loyalty-tools` et les politiques ;
+  activé par `enable_loyalty = true` dans `infra/envs/aws`.
+- `policies/cedar/loyalty/` : le plafond de 20 € appliqué par la passerelle.
+- `evals/datasets/golden.jsonl` (10 cas `fidelite`), `security/campaigns/loyalty-v1.json` (10 attaques).
+- `make aws-loyalty-policy-test` : la politique, testée directement sur la passerelle.

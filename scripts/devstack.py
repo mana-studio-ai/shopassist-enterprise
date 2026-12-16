@@ -25,10 +25,14 @@ COMPONENTS = {
     "knowledge": ("agents/knowledge-adk", "knowledge_agent.server"),
     "refund": ("agents/refund-maf", "refund_agent.server"),
     "analyst": ("agents/analyst", "analyst_agent.server"),
+    "loyalty_tools": ("challenge/loyalty-agent", "loyalty_agent.server"),   # défi final : LOYALTY_MODE=mcp
+    "loyalty": ("challenge/loyalty-agent", "loyalty_agent.server"),
 }
+SERVERS = {"mcp", "loyalty_tools"}         # serveurs d'outils (MCP) : pas de carte d'agent, hors catalogue
 
-DEFAULT_PORTS = {"mcp": 8100, "orders": 9001, "knowledge": 9002, "refund": 9003, "analyst": 9004}
-OFFSETS = {"mcp": 100, "orders": 1, "knowledge": 2, "refund": 3, "analyst": 4}
+DEFAULT_PORTS = {"mcp": 8100, "orders": 9001, "knowledge": 9002, "refund": 9003, "analyst": 9004,
+                 "loyalty_tools": 8105, "loyalty": 9005}
+OFFSETS = {"mcp": 100, "orders": 1, "knowledge": 2, "refund": 3, "analyst": 4, "loyalty_tools": 105, "loyalty": 5}
 
 
 def dev_ports(base: str | int | None = None) -> dict[str, int]:
@@ -67,7 +71,10 @@ def start(catalog_path: Path, strict: bool = True, ports: dict | None = None) ->
     for name, (folder, module) in COMPONENTS.items():
         env = {**os.environ, "PORT": str(ports[name]), "LLM_PROVIDER": provider_for(name),
                "TOOLS_GATEWAY_URL": mcp_url, "PUBLIC_URL": f"http://127.0.0.1:{ports[name]}/",
-               "STRICT_IDENTITY": "true" if strict else "false"}
+               "STRICT_IDENTITY": "true" if strict else "false",
+               "LOYALTY_TOOLS_URL": f"http://127.0.0.1:{ports['loyalty_tools']}/mcp"}
+        if name == "loyalty_tools":
+            env["LOYALTY_MODE"] = "mcp"
         python = ROOT / folder / ".venv" / "bin" / "python"
         if not python.exists():
             raise SystemExit(f"Environnement manquant pour {folder} : lancez make install")
@@ -84,11 +91,11 @@ def start(catalog_path: Path, strict: bool = True, ports: dict | None = None) ->
         procs.append(subprocess.Popen(cmd, cwd=ROOT / folder, env=env,
                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
     for name in COMPONENTS:
-        if name != "mcp":
+        if name not in SERVERS:
             wait(f"http://127.0.0.1:{ports[name]}/.well-known/agent-card.json")
     catalog_path.write_text(yaml.safe_dump({"agents": {
         name: {"url": f"http://127.0.0.1:{ports[name]}", "protocol": "0.3" if name == "orders" else "1.0"}
-        for name in COMPONENTS if name != "mcp"}}))
+        for name in COMPONENTS if name not in SERVERS}}))
     return procs
 
 

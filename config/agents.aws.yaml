@@ -6,3 +6,4 @@ agents:
   knowledge: { url: "agentcore://knowledge", version: 1.1.0, protocol: "1.0", auth: aws-sigv4 }
   refund:    { url: "agentcore://refund", version: 1.2.4, protocol: "1.0", auth: aws-sigv4 }
   analyst:   { url: "agentcore://analyst", version: 1.0.0, protocol: "1.0", auth: aws-sigv4 }
+  loyalty:   { url: "agentcore://loyalty", version: 1.0.0, protocol: "1.0", auth: aws-sigv4 }   # défi final (module 18)
