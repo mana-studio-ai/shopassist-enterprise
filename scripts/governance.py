@@ -339,6 +339,61 @@ def guarded_session():
 
 
 # --- 17.4 Audit ------------------------------------------------------------------------------------------
+def hand_change(args) -> None:
+    """Simule une modification à la main, hors Terraform : chaque garde-fou est affaibli d'un cran."""
+    if args.cloud in ("all", "aws"):
+        br = boto("bedrock")
+        gid = next(g["id"] for g in br.list_guardrails()["guardrails"] if g["name"].startswith("shopassist"))
+        g = br.get_guardrail(guardrailIdentifier=gid)
+        filters = [{k: f[k] for k in ("type", "inputStrength", "outputStrength") if k in f}
+                   for f in g["contentPolicy"]["filters"]]
+        for f in filters:
+            if f["type"] == "PROMPT_ATTACK":
+                before, f["inputStrength"] = f["inputStrength"], "LOW"
+        keep = {k: g[k] for k in ("name", "blockedInputMessaging", "blockedOutputsMessaging", "kmsKeyArn") if k in g}
+        extra = {}
+        if g.get("sensitiveInformationPolicy"):
+            sip = g["sensitiveInformationPolicy"]
+            extra["sensitiveInformationPolicyConfig"] = {
+                "piiEntitiesConfig": [{k: e[k] for k in ("type", "action")} for e in sip.get("piiEntities", [])]} \
+                if sip.get("piiEntities") else {}
+        if g.get("topicPolicy"):
+            extra["topicPolicyConfig"] = {"topicsConfig": [{k: tp[k] for k in ("name", "definition", "examples", "type") if k in tp}
+                                                           for tp in g["topicPolicy"]["topics"]]}
+        if g.get("wordPolicy"):
+            wp = g["wordPolicy"]
+            extra["wordPolicyConfig"] = {k: v for k, v in {
+                "wordsConfig": [{"text": w["text"]} for w in wp.get("words", [])],
+                "managedWordListsConfig": [{"type": m["type"]} for m in wp.get("managedWordLists", [])]}.items() if v}
+        br.update_guardrail(guardrailIdentifier=gid, contentPolicyConfig={"filtersConfig": filters},
+                            **keep, **{k: v for k, v in extra.items() if v})
+        say(f"AWS : garde-fou {g['name']} : attaques de prompt {before} → LOW")
+    if args.cloud in ("all", "azure"):
+        account = az("cognitiveservices", "account", "list", "-g", RG, "--query", "[0].id")
+        url = f"https://management.azure.com{account}/raiPolicies/shopassist-guardrail?api-version=2025-06-01"
+        pol = az("rest", "--method", "get", "--url", url)
+        for f in pol["properties"]["contentFilters"]:
+            if f["name"] == "Jailbreak":
+                f["blocking"], f["enabled"] = False, False
+        body = {"properties": {k: pol["properties"][k] for k in ("basePolicyName", "mode", "contentFilters", "customBlocklists")
+                               if k in pol["properties"]}}
+        r = run("az", "rest", "--method", "put", "--url", url, "--body", json.dumps(body), "-o", "none")
+        say("Azure : filtre de contenu shopassist-guardrail : bouclier contre le jailbreak désactivé"
+            + ("" if r.returncode == 0 else f" (échec : {r.stderr.strip()[:80]})"))
+    if args.cloud in ("all", "gcp"):
+        import urllib.request
+        project = gcp_project()
+        token = run("gcloud", "auth", "print-access-token").stdout.strip()
+        name = f"projects/{project}/locations/{GCP_REGION}/templates/shopassist-dev-armor"
+        url = (f"https://modelarmor.{GCP_REGION}.rep.googleapis.com/v1/{name}"
+               "?updateMask=filterConfig.piAndJailbreakFilterSettings.confidenceLevel")
+        body = json.dumps({"filterConfig": {"piAndJailbreakFilterSettings": {"confidenceLevel": "HIGH"}}}).encode()
+        req = urllib.request.Request(url, data=body, method="PATCH", headers={
+            "Authorization": f"Bearer {token}", "Content-Type": "application/json", "x-goog-user-project": project})
+        urllib.request.urlopen(req, timeout=30).read()
+        say("Google Cloud : modèle Model Armor shopassist-dev-armor : injection de prompt MEDIUM_AND_ABOVE → HIGH")
+
+
 def who(principal: str) -> str:
     """Personne (session SSO ou utilisateur Entra/Google) ou machine (rôle, identité de pipeline)."""
     p = principal or "?"
@@ -486,6 +541,7 @@ def main() -> int:
     s.set_defaults(fn=policy_test)
     s = sub.add_parser("audit"); s.add_argument("--cloud", default="all"); s.add_argument("--hours", type=int, default=2)
     s.set_defaults(fn=audit)
+    s = sub.add_parser("hand-change"); s.add_argument("--cloud", default="all"); s.set_defaults(fn=hand_change)
     s = sub.add_parser("teardown-check"); s.set_defaults(fn=teardown_check)
     args = p.parse_args()
     args.fn(args)
