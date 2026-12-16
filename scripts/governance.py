@@ -537,6 +537,16 @@ def gcp_reasoning_engines(project: str) -> list[str]:
 
 
 # --- 17.5 Démonter proprement ------------------------------------------------------------------------------
+def agentcore_log_groups() -> list[dict]:
+    logs, out, token = boto("logs"), [], None
+    while True:
+        page = logs.describe_log_groups(logGroupNamePrefix="/aws/bedrock-agentcore", **({"nextToken": token} if token else {}))
+        out += page["logGroups"]
+        token = page.get("nextToken")
+        if not token:
+            return out
+
+
 def project_kms_keys() -> list[str]:
     """Clés KMS client actives, hors socle du compte (IAM Identity Center, amorçage CDK)."""
     kms, keys = boto("kms"), []
@@ -563,14 +573,15 @@ def teardown_check(_args) -> None:
         ("garde-fous Bedrock", lambda: [g["name"] for g in boto("bedrock").list_guardrails()["guardrails"]]),
         ("bases de connaissances", lambda: [k["name"] for k in boto("bedrock-agent").list_knowledge_bases()["knowledgeBaseSummaries"]]),
         ("clés KMS actives", lambda: [k for k in project_kms_keys()]),
-        ("groupes de journaux", lambda: [g["logGroupName"] for g in boto("logs").describe_log_groups(logGroupNamePrefix="/aws/bedrock-agentcore")["logGroups"]]),
+        ("journaux AgentCore", lambda: [g["logGroupName"] for g in agentcore_log_groups()]),
     ]
     for label, fn in checks:
         try:
             items = fn()
         except Exception as exc:
             items = [f"illisible : {str(exc)[:50]}"]
-        say(f"  {'OK ' if not items else '!! '} {label} : {len(items)}" + (f" ({', '.join(map(str, items[:3]))})" if items else ""))
+        shown = ", ".join(str(i)[:38] + ("…" if len(str(i)) > 38 else "") for i in items[:2])
+        say(f"  {'OK ' if not items else '!! '} {label} : {len(items)}" + (f" ({shown}{', …' if len(items) > 2 else ''})" if items else ""))
         left += [f"AWS {label}"] if items else []
     say("\nAzure")
     try:
@@ -614,8 +625,11 @@ def teardown_check(_args) -> None:
         buckets = []
     say(f"  {'OK ' if not buckets else '!! '} buckets (hors state Terraform) : {len(buckets)}")
     left += ["GCP buckets"] if buckets else []
-    say(f"\n{'Rien ne reste.' if not left else str(len(left)) + ' point(s) à vérifier : ' + ', '.join(left)}")
-    say("Conservés volontairement : backends de state Terraform, budgets, socle du compte AWS (IAM Identity Center, amorçage CDK).")
+    say(f"\n{'Rien ne reste.' if not left else str(len(left)) + ' point(s) à vérifier :'}")
+    for i in range(0, len(left), 3):
+        say("  " + ", ".join(left[i:i + 3]))
+    say("Conservés volontairement : backends de state Terraform, budgets,")
+    say("  socle du compte AWS (IAM Identity Center, amorçage CDK).")
 
 
 def leftovers(args) -> None:
@@ -666,7 +680,7 @@ def leftovers(args) -> None:
     say(f"  identités d'agents Entra orphelines : {removed} supprimée(s)")
     say("\nAWS")
     logs = boto("logs")
-    groups = logs.describe_log_groups(logGroupNamePrefix="/aws/bedrock-agentcore")["logGroups"]
+    groups = agentcore_log_groups()
     for g in groups:
         logs.delete_log_group(logGroupName=g["logGroupName"])
     say(f"  groupes de journaux AgentCore : {len(groups)} supprimé(s)")
