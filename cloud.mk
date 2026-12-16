@@ -773,7 +773,7 @@ ifeq ($(STAGE),staging)
 	$(MANUAL5) kb-sync      # documents de la base de connaissances (indexation incrémentale, base partagée)
 else
 	$(AWS_TF) terraform apply -auto-approve -input=false -no-color -var staging=true $(DEPLOYED) -var image_tag=$(SHORT_TAG) \
-	  -var model_main=$$(cd ../../.. && $(PY) scripts/ops.py stages --model staging) -target=module.agentcore -target=module.api   # image et modèle validés
+	  -var model_main=$$(cd ../../.. && $(PY) scripts/ops.py stages --model staging) -target=module.agentcore -target=module.api -target=module.loyalty   # image et modèle validés
 endif
 	@$(PY) scripts/ops.py stages
 
