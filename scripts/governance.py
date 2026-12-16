@@ -400,11 +400,24 @@ def hand_change(args) -> None:
 def who(principal: str) -> str:
     """Personne (session SSO ou utilisateur Entra/Google) ou machine (rôle, identité de pipeline)."""
     p = principal or "?"
-    if "AWSReservedSSO" in p or _EMAIL.search(p):
-        return "personne : <utilisateur> (connexion SSO)"
+    m = re.search(r"AWSReservedSSO_([A-Za-z]+)", p)
+    if m:
+        return f"personne (SSO, {m.group(1)})"
+    if _EMAIL.search(p):
+        return "personne : <utilisateur>"
     if "github" in p.lower() or "cicd" in p.lower() or "pipeline" in p.lower():
         return f"pipeline : {p.split('/')[-2] if p.count('/') >= 2 else p}"
     return f"identité : {p.split('/')[-1]}"
+
+
+def tool(agent: str) -> str:
+    """Outil à l'origine de l'appel, d'après l'agent utilisateur."""
+    a = agent.lower()
+    for key, label in (("terraform", "via Terraform"), ("console", "via la console"), ("boto", "via un script Python"),
+                       ("aws-cli", "via la CLI"), ("azure-cli", "via la CLI"), ("gcloud", "via gcloud")):
+        if key in a:
+            return label
+    return agent[:24] or "?"
 
 
 def audit(args) -> None:
@@ -424,7 +437,7 @@ def audit(args) -> None:
                     if f.get("type") == "PROMPT_ATTACK":
                         change = f"PROMPT_ATTACK entrée={f.get('inputStrength')}"
                 rows.append([ev["EventTime"].astimezone().strftime("%d/%m %H:%M:%S"), "AWS CloudTrail", ev_name,
-                             who(principal), change or detail.get("userAgent", "")[:28]])
+                             who(principal), change or tool(detail.get("userAgent", ""))])
     if args.cloud in ("all", "azure"):
         start = since.strftime("%Y-%m-%dT%H:%M:%SZ")
         for ev in az("monitor", "activity-log", "list", "-g", RG, "--start-time", start,
@@ -432,10 +445,13 @@ def audit(args) -> None:
             if ev.get("status", {}).get("value") not in ("Succeeded", "Started"):
                 continue
             caller = ev.get("caller", "?")
-            kind = "personne : <utilisateur> (Entra)" if _EMAIL.search(caller) else "identité : " + caller[:8] + "…"
+            kind = "personne (Entra ID)" if _EMAIL.search(caller) else "identité : " + caller[:8] + "…"
+            app = (ev.get("claims") or {}).get("appid", "")
+            via = {"04b07795-8ddb-461a-bbee-02f9e1bf7b46": "via la CLI ou Terraform",
+                   "c44b4083-3bb0-49c1-b47d-974e53cbdf3c": "via le portail"}.get(app, "")
             rows.append([datetime.fromisoformat(ev["eventTimestamp"].replace("Z", "+00:00")).astimezone().strftime("%d/%m %H:%M:%S"),
                          "Azure journal d'activité", ev["operationName"]["value"].split("/")[-1],
-                         kind, ev.get("resourceId", "").split("/")[-1]])
+                         kind, via or ev.get("resourceId", "").split("/")[-1]])
     if args.cloud in ("all", "gcp"):
         flt = ('protoPayload.serviceName="modelarmor.googleapis.com" AND protoPayload.methodName:"Template" '
                f'AND timestamp>="{since.strftime("%Y-%m-%dT%H:%M:%SZ")}"')
@@ -444,8 +460,9 @@ def audit(args) -> None:
             if pp.get("methodName", "").endswith(("GetTemplate", "ListTemplates")):
                 continue
             principal = pp.get("authenticationInfo", {}).get("principalEmail", "?")
-            kind = ("identité : " + principal.split("@")[0]) if "gserviceaccount" in principal else "personne : <utilisateur> (Google)"
-            mask_fields = ",".join((pp.get("request") or {}).get("updateMask", "").split(",")[:2]) if isinstance(pp.get("request"), dict) else ""
+            kind = ("identité : " + principal.split("@")[0]) if "gserviceaccount" in principal else "personne (compte Google)"
+            ua = (pp.get("requestMetadata") or {}).get("callerSuppliedUserAgent", "")
+            mask_fields = tool(ua) if ua else ""
             rows.append([datetime.fromisoformat(ev["timestamp"].replace("Z", "+00:00")[:26] + "+00:00" if "." in ev["timestamp"] else ev["timestamp"].replace("Z", "+00:00")).astimezone().strftime("%d/%m %H:%M:%S"),
                          "GCP Cloud Audit Logs", pp.get("methodName", "?").split(".")[-1], kind,
                          mask_fields or pp.get("resourceName", "").split("/")[-1]])
