@@ -725,6 +725,15 @@ governance-apply:     ## 17.3 Garde-fous de plateforme des trois clouds (infra/e
 org-policy-test:      ## 17.3 Ressource hors UE sur chaque cloud : doit être refusée (make org-policy-test CLOUD=azure)
 	@$(GOV) policy-test --cloud $(or $(CLOUD),all) $(if $(KEYS),--keys)
 
+guardrail-hand-change: ## 17.4 Simule un affaiblissement des trois garde-fous à la main, hors Terraform
+	@$(GOV) hand-change --cloud $(or $(CLOUD),all)
+
+guardrail-drift:      ## 17.4 Dérive des garde-fous : plan Terraform ciblé sur les trois clouds ; APPLY=1 les rétablit
+	@for e in aws:module.guardrail azure:module.foundry.azapi_resource.guardrail gcp:module.platform.google_model_armor_template.this; do \
+	  env=$${e%%:*}; target=$${e#*:}; echo "→ $$env : $$target"; \
+	  $(TF)/$$env $(if $(APPLY),apply -auto-approve,plan) -input=false -no-color -target=$$target 2>&1 \
+	    | grep -E "~ (resource|update in-place)|^ *[~+-] .*(strength|level|blocking|enabled|confidence).*->|Plan:|Apply complete|No changes" | sed 's/^      */  /'; done
+
 audit-guardrails:     ## 17.4 Qui a modifié les garde-fous ? make audit-guardrails [CLOUD=aws] [HOURS=2]
 	@$(GOV) audit --cloud $(or $(CLOUD),all) --hours $(or $(HOURS),2)
 
