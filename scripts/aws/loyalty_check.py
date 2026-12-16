@@ -38,7 +38,9 @@ def _text(exc: BaseException) -> str:
 
 
 async def call(url: str, token: str, tool: str, args: dict) -> tuple[str, str]:
-    http = httpx2.AsyncClient(headers={"Authorization": f"Bearer {token}"}, timeout=30)
+    # Comme l'agent : le jeton de Sarah, et son identité dans l'en-tête que la passerelle relaie au serveur d'outils
+    headers = {"Authorization": f"Bearer {token}", **agentcore.identity_headers("C001")}
+    http = httpx2.AsyncClient(headers=headers, timeout=30)
     try:
         async with Client(streamable_http_client(url, http_client=http)) as c:
             res = await c.call_tool(f"loyalty-tools___{tool}", args)
