@@ -387,17 +387,21 @@ def hand_change(args) -> None:
         say("Azure : filtre de contenu shopassist-guardrail : bouclier contre le jailbreak désactivé"
             + ("" if r.returncode == 0 else f" (échec : {r.stderr.strip()[:80]})"))
     if args.cloud in ("all", "gcp"):
+        import urllib.error
         import urllib.request
         project = gcp_project()
         token = run("gcloud", "auth", "print-access-token").stdout.strip()
-        name = f"projects/{project}/locations/{GCP_REGION}/templates/shopassist-dev-armor"
+        name = f"projects/{project}/locations/{GCP_REGION}/templates/shopassist-armor"
         url = (f"https://modelarmor.{GCP_REGION}.rep.googleapis.com/v1/{name}"
                "?updateMask=filterConfig.piAndJailbreakFilterSettings.confidenceLevel")
         body = json.dumps({"filterConfig": {"piAndJailbreakFilterSettings": {"confidenceLevel": "HIGH"}}}).encode()
         req = urllib.request.Request(url, data=body, method="PATCH", headers={
             "Authorization": f"Bearer {token}", "Content-Type": "application/json", "x-goog-user-project": project})
-        urllib.request.urlopen(req, timeout=30).read()
-        say("Google Cloud : modèle Model Armor shopassist-dev-armor : injection de prompt MEDIUM_AND_ABOVE → HIGH")
+        try:
+            urllib.request.urlopen(req, timeout=30).read()
+        except urllib.error.HTTPError as exc:
+            raise SystemExit(f"Google Cloud : Model Armor {exc.code} ({exc.reason})")
+        say("Google Cloud : modèle Model Armor shopassist-armor : injection de prompt MEDIUM_AND_ABOVE → HIGH")
 
 
 def who(principal: str) -> str:
