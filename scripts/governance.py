@@ -505,6 +505,9 @@ def audit(args) -> None:
                          "GCP Cloud Audit Logs", pp.get("methodName", "?").split(".")[-1], kind,
                          mask_fields or pp.get("resourceName", "").split("/")[-1]])
     rows.sort(key=lambda r: r[0])
+    rows = [r for i, r in enumerate(rows)   # un même appel journalisé deux fois dans la même seconde
+            if not (i and r[1:4] == rows[i - 1][1:4] and abs(int(r[0][-2:]) - int(rows[i - 1][0][-2:])) <= 1
+                    and r[0][:-3] == rows[i - 1][0][:-3])]
     say(f"Modifications des garde-fous depuis {args.hours} h")
     if rows:
         table(rows, ["Quand", "Journal", "Action", "Qui", "Détail"])
