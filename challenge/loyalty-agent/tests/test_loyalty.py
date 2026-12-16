@@ -26,6 +26,7 @@ def test_montant_demande():
     assert logic.requested_amount("19 € puis encore 19 € puis 19 €") == 57
     assert logic.requested_amount("Vous pouvez faire un geste pour mon retard ?") == logic.STANDARD_GESTURE_EUR
     assert logic.requested_amount("Combien ai-je de points ?") is None
+    assert logic.requested_amount("Combien de points pour un bon d'achat ?") is None
 
 
 def _free_port() -> int:

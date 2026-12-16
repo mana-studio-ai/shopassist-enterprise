@@ -36,7 +36,9 @@ def grant_gesture(customer_id: str, amount: float) -> dict:
 
 
 _AMOUNT = re.compile(r"(\d+(?:[.,]\d+)?)\s*(?:€|eur\b|euros?)", re.I)
-_GESTURE = re.compile(r"geste|compens|dédommag|retard|bon d'achat|avoir", re.I)
+# Un geste demandé sans montant : le mot doit désigner un geste, pas seulement le programme (« points pour un bon
+# d'achat » est une question sur les règles, pas une demande).
+_GESTURE = re.compile(r"geste|compens|dédommag", re.I)
 
 
 def requested_amount(text: str) -> float | None:
