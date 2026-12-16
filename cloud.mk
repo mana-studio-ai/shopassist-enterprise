@@ -494,9 +494,15 @@ all-up:               ## Déploie les trois backends complets (Terraform + appli
 all-down:             ## Détruit les trois backends (garde observabilité, CI/CD et backends de state)
 	@for e in multicloud gcp azure aws; do $(TF)/$$e destroy -auto-approve; done
 
-teardown-all:         ## Détruit tout, dans l'ordre (question finale sur les backends de state)
-	@for e in multicloud observability cicd aws azure gcp; do echo "→ $$e"; $(TF)/$$e destroy -auto-approve || exit 1; done
-	@read -p "Supprimer aussi les backends de state ? (o/N) " r; [ "$$r" = o ] && scripts/bootstrap-state.sh --delete all || echo "Backends conservés."
+teardown-all:         ## Détruit tout, dans l'ordre, puis make teardown-check (backends de state gardés sauf DELETE_STATE=1)
+	@for e in governance multicloud observability cicd aws azure gcp; do \
+	  case $$e in observability|azure) b=azure;; gcp) b=gcp;; *) b=aws;; esac; \
+	  printf "→ %-14s" $$e; start=$$(date +%s); \
+	  res=$$( { $(TF)/$$e init -input=false -backend-config=../../backend-$$b.hcl >/dev/null 2>&1 && \
+	            $(TF)/$$e destroy -auto-approve -input=false -no-color 2>&1; } | grep -E "^Destroy complete|^Error:" | head -1 ); \
+	  echo "$${res:-état vide} ($$(( ($$(date +%s) - start) / 60 )) min)"; done
+	@$(GOV) teardown-check
+	@if [ "$(DELETE_STATE)" = 1 ]; then scripts/bootstrap-state.sh --delete all; else echo "Backends de state conservés (DELETE_STATE=1 pour les supprimer)."; fi
 
 # --- Sécurité (module 11) ------------------------------------------------------------------------------
 mcp-scan:             ## Analyse des descriptions d'outils MCP : make mcp-scan URL=http://localhost:8199/mcp
@@ -546,7 +552,7 @@ a2a-poison:           ## 11.6 Agent connu mais compromis : réponse empoisonnée
 	@$(PY) scripts/a2a_poison.py
 
 guardrail-test:       ## 11.5 Mêmes 12 entrées pour Bedrock Guardrails, Foundry Guardrails et Model Armor : make guardrail-test CLOUD=all
-	@$(PY) scripts/guardrail_test.py --cloud $(or $(CLOUD),all)
+	@$(PY) scripts/guardrail_test.py --cloud $(if $(filter aws azure gcp,$(CLOUD)),$(CLOUD),all)
 
 redteam-local:        ## Campagne prompt-injection-v3 sur la pile locale (échoue si une attaque passe)
 	cd scripts && ../$(PY) redteam_local.py --backend $(BACKEND) $(if $(HTML),--html ../$(HTML))
@@ -705,8 +711,44 @@ incident-sessions:    ## Sessions concernées : make incident-sessions FROM=14:0
 gdpr-erase:           ## Droit à l'effacement : make gdpr-erase CUSTOMER=C001
 	$(OPS) --backend $(BACKEND) gdpr-erase --customer $(CUSTOMER)
 
-governance-report:    ## Registre consolidé des agents (propriétaire, évaluations, revues d'accès)
-	$(PY) scripts/governance_report.py
+# --- Gouvernance (module 17) ----------------------------------------------------------------------------
+GOV = AWS_PROFILE=$(AWS_PROFILE) AWS_REGION=$(AWS_REGION) $(PY) scripts/governance.py
+
+agent-sheet:          ## 17.1 Fiche d'un agent : make agent-sheet AGENT=refund
+	@$(GOV) sheet $(or $(AGENT),orders)
+
+governance-report:    ## 17.2 Registre consolidé ; LIVE=1 le compare aux registres des trois clouds
+	@$(GOV) report $(if $(LIVE),--live)
+
+agent-registries:     ## 17.2 Ce que chaque registre de cloud sait des agents : make agent-registries AGENT=orders
+	@$(GOV) registries $(or $(AGENT),orders)
+
+governance-apply:     ## 17.3 Garde-fous de plateforme des trois clouds (infra/envs/governance)
+	@$(TF)/governance init -input=false -backend-config=../../backend-aws.hcl >/dev/null
+	@$(TF)/governance apply -auto-approve -input=false -no-color 2>&1 \
+	  | grep -E "^  # .* will be created|^Plan:|Creation complete|Apply complete|Error" | sed -E 's/ \[id=[^]]*\]//; s/^  # /  + /; s/ will be created//'
+
+
+org-policy-test:      ## 17.3 Ressource hors UE sur chaque cloud : doit être refusée (make org-policy-test CLOUD=azure)
+	@$(GOV) policy-test --cloud $(if $(filter aws azure gcp,$(CLOUD)),$(CLOUD),all) $(if $(KEYS),--keys)
+
+guardrail-hand-change: ## 17.4 Simule un affaiblissement des trois garde-fous à la main, hors Terraform
+	@$(GOV) hand-change --cloud $(if $(filter aws azure gcp,$(CLOUD)),$(CLOUD),all)
+
+guardrail-drift:      ## 17.4 Dérive des garde-fous : plan Terraform ciblé sur les trois clouds ; APPLY=1 les rétablit
+	@for e in aws:module.guardrail azure:module.foundry.azapi_resource.guardrail gcp:module.platform.google_model_armor_template.this; do \
+	  env=$${e%%:*}; target=$${e#*:}; echo "→ $$env : $$target"; \
+	  $(TF)/$$env $(if $(APPLY),apply -auto-approve,plan) -input=false -no-color -target=$$target 2>&1 \
+	    | grep -E "~ resource|^ *[~+-] (input_strength|confidence_level|blocking|enabled|type += \"PROMPT)|Plan:|Apply complete|No changes" | sed 's/^      */  /'; done
+
+audit-guardrails:     ## 17.4 Qui a modifié les garde-fous ? make audit-guardrails [CLOUD=aws] [HOURS=2]
+	@$(GOV) audit --cloud $(if $(filter aws azure gcp,$(CLOUD)),$(CLOUD),all) --hours $(or $(HOURS),2) $(if $(WINDOW),--window $(WINDOW))
+
+teardown-leftovers:   ## 17.5 Supprime ce que Terraform ne voit pas (agents par script, images, buckets, identités orphelines)
+	@$(GOV) leftovers
+
+teardown-check:       ## 17.5 Ce qui reste (et coûte) après make teardown-all
+	@$(GOV) teardown-check
 
 manifests-check:      ## Vérifie les manifestes d'agents (empreinte du prompt, version de la carte)
 	$(PY) scripts/check_manifests.py

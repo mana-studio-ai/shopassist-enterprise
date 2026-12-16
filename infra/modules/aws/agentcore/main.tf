@@ -65,6 +65,11 @@ variable "security_group_ids" {
   type    = list(string)
   default = []
 }
+variable "owners" {
+  type        = map(string)
+  default     = {}
+  description = "Propriétaire de chaque agent (config/governance.yaml)"
+}
 variable "tags" {
   type    = map(string)
   default = {}
@@ -211,7 +216,8 @@ resource "aws_bedrockagentcore_agent_runtime" "this" {
       }
     }
   }
-  tags       = var.tags
+  # Gouvernance (module 17) : propriétaire et nom d'agent tirés de config/governance.yaml
+  tags       = merge(var.tags, { Agent = each.key, Owner = lookup(var.owners, each.key, "non-declare") })
   depends_on = [aws_iam_role_policy.runtime]
 }
 
