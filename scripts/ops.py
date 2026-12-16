@@ -53,7 +53,8 @@ def incident_sessions(a):
     params = {"contains": a.contains}
     for k, v in (("start", a.start), ("end", a.end)):
         if v:
-            params[k] = time.mktime(time.strptime(v, "%H:%M")) if ":" in v else float(v)
+            params[k] = (time.mktime(time.strptime(time.strftime("%Y-%m-%d ") + v, "%Y-%m-%d %H:%M"))   # aujourd'hui
+                         if ":" in v else float(v))
     r = httpx.get(f"{api_url(a.backend)}/admin/sessions", params=params).json()
     print(f"{r['count']} session(s) concernée(s)")
     for s in r["sessions"]:

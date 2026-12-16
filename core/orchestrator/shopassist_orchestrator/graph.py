@@ -29,7 +29,7 @@ from shopassist_domain import telemetry
 from shopassist_domain.rules import LATE_DELIVERY_GESTURE_EUR, SENSITIVE_ACTIONS_BUDGET_PER_SESSION, delay_days
 
 from .a2a_client import AgentUnavailable, call_agent, safe_error
-from . import memory
+from . import memory, resilience
 from .pii import mask
 from .pricing import cost_eur
 from shopassist_domain.agentcore import guardrail_config
@@ -86,10 +86,13 @@ ROUTER_PROMPT = (
 )
 
 
-def route_with_bedrock(question: str) -> tuple[Intent | None, str, dict]:
+ROUTER_UNAVAILABLE_MODEL = "eu.amazon.nova-indisponible-v1:0"   # chaos du module 16.3 : identifiant refusé par Bedrock
+
+
+def route_with_bedrock(question: str, model: str | None = None) -> tuple[Intent | None, str, dict]:
     """Routage par le petit modèle (Nova Micro) avec l'API Converse : intention, modèle, tokens."""
     import boto3
-    model = os.getenv("BEDROCK_MODEL_SMALL", "eu.amazon.nova-micro-v1:0")
+    model = model or os.getenv("BEDROCK_MODEL_SMALL", "eu.amazon.nova-micro-v1:0")
     client = boto3.Session(profile_name=os.getenv("AWS_PROFILE") or None).client(
         "bedrock-runtime", region_name=os.getenv("AWS_REGION", "eu-central-1"))
     guard = guardrail_config()          # garde-fou du module 4.6, si GUARDRAIL_ID est défini
@@ -160,7 +163,7 @@ async def route(state: State) -> dict:
         # Span « chat » de la convention GenAI (module 13.2) : modèle, fournisseur, tokens, intention obtenue.
         with telemetry.tracer().start_as_current_span("chat") as span:
             try:
-                intent, model, usage = await asyncio.to_thread(router, state["question"])
+                intent, model, usage = await route_with_fallback(router, state["question"], step)
                 step.update(model=model, tokens=usage, cost_eur=cost_eur(model, usage))
                 provider = PROVIDER_NAMES.get(os.getenv("LLM_PROVIDER", ""), "unknown")
                 span.update_name(f"chat {model}")
@@ -192,6 +195,27 @@ async def route(state: State) -> dict:
         trace.append({"step": "memory.retrieve", "records": len(known), "detail": memory.summary(counts)})
     # Nouveau tour : la réponse et les résultats du tour précédent (même conversation, checkpointer) sont effacés.
     return {"intent": intent, "trace": trace, "answer": "", "results": [], "memory": known}
+
+
+async def route_with_fallback(router, question: str, step: dict):
+    """Bascule de modèle (module 16.3), niveau 2 : si le modèle du routeur échoue, le modèle de secours
+    (BEDROCK_MODEL_FALLBACK, évalué avec la même suite) prend le relais ; s'il échoue aussi, les règles (niveau 3 local).
+    Le niveau 1, même modèle dans une autre région, est assuré par le profil d'inférence européen (préfixe eu.)."""
+    bedrock = router is route_with_bedrock
+    if resilience.chaos_for("router") and not bedrock:
+        raise RuntimeError("modèle du routeur indisponible (expérience de chaos)")
+    primary = ROUTER_UNAVAILABLE_MODEL if resilience.chaos_for("router") else None
+    fallback = os.getenv("BEDROCK_MODEL_FALLBACK") if bedrock else None
+    provider_down = (resilience.chaos_for("router") or {}).get("kind") == "error"   # le secours échoue aussi -> règles
+    try:
+        return await asyncio.to_thread(router, question, primary) if primary else await asyncio.to_thread(router, question)
+    except Exception as exc:
+        if not fallback:
+            raise
+        step["fallback"] = {"from": os.getenv("BEDROCK_MODEL_SMALL", "eu.amazon.nova-micro-v1:0"),
+                            "to": fallback, "reason": safe_error(str(exc))[:160]}
+        log.warning("Modèle du routeur indisponible, bascule sur %s : %s", fallback, exc)
+        return await asyncio.to_thread(router, question, ROUTER_UNAVAILABLE_MODEL if provider_down else fallback)
 
 
 def pick_endpoint(entry: dict, draw: float | None = None) -> tuple[str, str]:
@@ -237,7 +261,7 @@ async def _agent_tool(agent: str, url: str, customer_id: str, auth: str | None, 
     return full
 
 
-RETRY_ONCE = {"orders", "knowledge", "analyst"}   # jamais refund : une décision ne se rejoue pas
+RETRY_ONCE = resilience.READ_ONLY_AGENTS   # jamais refund : une décision ne se rejoue pas
 
 
 class CircuitBreaker:
@@ -325,19 +349,45 @@ async def _ask_agent_call(agent: str, entry: dict, url: str, version: str, text:
         # les politiques en dépendent (délai de retour, frais, garantie).
         tier = CUSTOMERS.get(state["customer_id"], {}).get("tier")
         message = f"{text} (client {state['customer_id']}{f', statut {tier}' if tier else ''}){context}"
-        try:
-            res = await _agent_tool(agent, url, state["customer_id"], entry.get("auth"), message, entry.get("timeout_s"))
-        except AgentUnavailable as exc:
-            # Réveil d'un hosted agent (Foundry) : la première tâche peut échouer pendant que ses dépendances
-            # démarrent (serveur MCP à 0 réplique). Une seule nouvelle tentative, pour les agents en lecture seule.
-            if agent not in RETRY_ONCE or "a échoué" not in str(exc):
-                raise
-            log.warning("Agent %s en échec au premier appel, nouvelle tentative", agent)
-            res = await _agent_tool(agent, url, state["customer_id"], entry.get("auth"), message, entry.get("timeout_s"))
-        return {"agent": agent, "ok": True, "version": version, **res}
+        res, attempts = await _call_within_budget(agent, entry, url, state["customer_id"], message)
+        return {"agent": agent, "ok": True, "version": version, **res, **({"attempts": attempts} if len(attempts) > 1 else {})}
     except AgentUnavailable as exc:
         log.warning("Appel A2A vers %s en échec : %s", agent, safe_error(str(exc), 1000))
-        return {"agent": agent, "ok": False, "version": version, "text": "", "error": safe_error(str(exc))}
+        return {"agent": agent, "ok": False, "version": version, "text": "", "error": safe_error(str(exc)),
+                "attempts": getattr(exc, "attempts", [])}
+
+
+async def _call_within_budget(agent: str, entry: dict, url: str, customer_id: str, message: str) -> tuple[dict, list]:
+    """Module 16.2 : un budget de temps pour toutes les tentatives, backoff exponentiel avec jitter entre deux
+    tentatives, et seulement pour les agents en lecture seule. Une réponse vide ou tronquée compte comme un échec."""
+    budget = float(entry.get("budget_s") or resilience.settings()["budget_s"])
+    deadline = time.monotonic() + budget
+    attempts: list[dict] = []
+    for i in range(resilience.attempts_for(agent)):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0.5:
+            break
+        started = time.monotonic()
+        try:
+            async def once() -> dict:
+                await resilience.inject_before(agent)
+                r = await _agent_tool(agent, url, customer_id, entry.get("auth"), message, entry.get("timeout_s"))
+                return resilience.inject_after(agent, r)
+            res = await asyncio.wait_for(once(), remaining)
+            if why := resilience.invalid_reason(res.get("text", "")):
+                raise AgentUnavailable(why)
+            attempts.append({"ok": True, "s": round(time.monotonic() - started, 1)})
+            return res, attempts
+        except (AgentUnavailable, asyncio.TimeoutError) as exc:
+            why = f"budget de {budget:.0f} s dépassé" if isinstance(exc, asyncio.TimeoutError) else safe_error(str(exc))[:120]
+            attempts.append({"ok": False, "s": round(time.monotonic() - started, 1), "error": why})
+            if i + 1 < resilience.attempts_for(agent):
+                wait = min(resilience.backoff_s(i), max(0.0, deadline - time.monotonic()))
+                attempts[-1]["backoff_s"] = round(wait, 2)
+                await asyncio.sleep(wait)
+    err = AgentUnavailable(attempts[-1]["error"] if attempts else f"budget de {budget:.0f} s dépassé")
+    err.attempts = attempts
+    raise err
 
 
 def agent_step(agent: str, r: dict) -> dict:
@@ -347,6 +397,8 @@ def agent_step(agent: str, r: dict) -> dict:
         step["circuit"] = r["circuit"]      # disjoncteur : fermé, ouvert (agent non appelé), semi-ouvert
     if not r["ok"] and r.get("error"):
         step["error"] = r["error"]          # déjà nettoyé (safe_error) : diagnostic depuis la trace
+    if r.get("attempts"):
+        step["attempts"] = r["attempts"]    # module 16.2 : tentatives, durée, attente avant la suivante
     if r.get("latency_ms") is not None:
         step["latency_ms"] = r["latency_ms"]
     if r.get("usage"):
