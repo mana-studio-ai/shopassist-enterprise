@@ -23,8 +23,9 @@ locals {
     mcp_orders   = "mcp-servers/orders/Dockerfile"
     api          = "api/Dockerfile"
   }
-  # Défi final (module 18) : l'image de l'agent Fidélité ; ses runtimes sont créés par le module loyalty_agent
-  images   = merge(local.components, var.enable_loyalty ? { loyalty = "challenge/loyalty-agent/Dockerfile" } : {})
+  # Défi final (module 18) : l'image de l'agent Fidélité est construite avec les autres ; ses runtimes sont créés
+  # par le module loyalty_agent, seulement si enable_loyalty = true
+  images   = merge(local.components, { loyalty = "challenge/loyalty-agent/Dockerfile" })
   runtimes = { for c, _ in local.components : c => "${module.images.registry}/${var.project}-${c}:${var.image_tag}" if c != "api" }
   # Module 15 : la préproduction reçoit une image avant la production ; la promotion déploie la même étiquette
   staging_tag      = coalesce(var.image_tag_staging, var.image_tag)
