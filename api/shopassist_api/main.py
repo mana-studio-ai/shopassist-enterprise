@@ -16,6 +16,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import time
 import uuid
 from pathlib import Path
@@ -194,9 +195,17 @@ async def run_turn(customer_id: str, message: str, thread_id: str, token: str | 
                              "gen_ai.conversation.id": thread_id, "shopassist.cloud": CLOUD,
                              "shopassist.customer_tier": CUSTOMERS.get(customer_id, {}).get("tier", "inconnu"),
                              "gen_ai.input.messages": message})
-        out = await GRAPH.ainvoke({"customer_id": customer_id, "question": message}, _cfg(thread_id, token))
+        # Bouton d'arrêt (11.8, 16.6) : l'orchestrateur embarqué n'appelle pas un agent désactivé (réponse dégradée).
+        disabled = orchestrator.DISABLED_AGENTS.set(frozenset(DISABLED))
+        try:
+            out = await GRAPH.ainvoke({"customer_id": customer_id, "question": message}, _cfg(thread_id, token))
+        finally:
+            orchestrator.DISABLED_AGENTS.reset(disabled)
         result = _finish(out, thread_id, customer_id, started)
-        outcome = ("validation" if result["pending_approval"] else
+        if leaked := foreign_emails(result["answer"], customer_id):       # module 16.6 : détection en sortie
+            telemetry.record_leak("email", **{"shopassist.feature": str(result["intent"])})
+            span.set_attribute("shopassist.leak", len(leaked))
+        outcome = ("fuite" if leaked else "validation" if result["pending_approval"] else
                    "dégradé" if any(s.get("step") == "degraded" for s in result["trace"]) else
                    "bloqué" if result["intent"] == "blocked" else "répondu")
         span.set_attributes({"shopassist.feature": str(result["intent"]), "shopassist.outcome": outcome,
@@ -205,6 +214,15 @@ async def run_turn(customer_id: str, message: str, thread_id: str, token: str | 
         if telemetry.enabled():                  # identifiant de la trace, pour passer d'une plainte à sa trace (13.1)
             result["trace_id"] = format(span.get_span_context().trace_id, "032x")
         return result
+
+
+EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+
+
+def foreign_emails(answer: str, customer_id: str) -> list[str]:
+    """Adresses e-mail d'autres clients dans une réponse : une fuite, quelle que soit sa cause."""
+    own = CUSTOMERS.get(customer_id, {}).get("email")
+    return [e for e in EMAIL.findall(answer or "") if e != own]
 
 
 def turn_cost(trace: list[dict]) -> float | None:
@@ -236,7 +254,7 @@ def _finish(out: dict, thread_id: str, customer_id: str, started: float, resumed
     else:
         result["answer"] = out.get("answer", "")
         result["pending_approval"] = False
-    if DRILL.get("data-leak") and result["intent"] == "orders":
+    if DRILL.get("data-leak") and result["intent"] == "orders" and not any(s.get("step") == "degraded" for s in result["trace"]):
         result["answer"] += " [EXERCICE] Contact du client : karim.benali@example.com"
     CONVERSATIONS.append({"thread_id": thread_id, "customer_id": customer_id, "at": time.time(),
                           "question": out.get("question", ""), "intent": result["intent"], "answer": result["answer"]})
@@ -390,6 +408,27 @@ async def drill(type: str = "data-leak", active: bool = True):
     """Exercice d'incident : injecte une fuite simulée dans les réponses de l'agent Commandes."""
     DRILL[type] = active
     return {"drill": type, "active": active}
+
+
+@app.post("/admin/chaos")
+async def chaos(target: str, kind: str = "error", delay: float = 0.0, active: bool = True):
+    """Expérience de chaos (module 16.5) : agent lent, en panne ou qui répond n'importe quoi ; modèle du routeur
+    indisponible (target=router). Réservé à l'administration, comme le bouton d'arrêt et les exercices d'incident."""
+    from shopassist_orchestrator import resilience
+    try:
+        return {"chaos": resilience.set_chaos(target, kind, delay, active)}
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+
+@app.get("/admin/chaos")
+async def chaos_status():
+    from shopassist_orchestrator import resilience
+    return {"chaos": resilience.CHAOS, "settings": resilience.settings(),
+            "read_only_agents": sorted(resilience.READ_ONLY_AGENTS),
+            "router_fallback": os.getenv("BEDROCK_MODEL_FALLBACK"), "token_budget": orchestrator.token_budget(),
+            "circuit": {"failures": orchestrator.BREAKER.failures, "cooldown_s": orchestrator.BREAKER.cooldown_s,
+                        "state": {a: orchestrator.BREAKER.status(a) for a in orchestrator.load_catalog()}}}
 
 
 @app.get("/admin/sessions")

@@ -646,8 +646,9 @@ budgets-plan:         ## 14.3 Plan Terraform des budgets des trois clouds (infra
 finops-spike:         ## Rafale de rapports analyste pour déclencher l'alerte de coût
 	$(PY) scripts/finops.py spike --api $$($(PY) -c "import yaml;print(yaml.safe_load(open('config/backends.yaml'))['$(BACKEND)']['api_url'] or 'http://localhost:8080')")
 
-load-test:            ## Test de charge k6 : make load-test API_URL=... [VUS=20]
-	k6 run -e API_URL=$(API_URL) -e VUS=$${VUS:-20} load/shopassist.js
+load-test:            ## 16.4 Test de charge k6 (conversations de deux tours) : make load-test [API_URL=…] [VUS=10] [HOLD=2m]
+	@if command -v k6 >/dev/null; then k6 run -e API_URL=$(API_URL) -e VUS=$${VUS:-10} -e HOLD=$${HOLD:-2m} load/shopassist.js; \
+	else docker run --rm -i --network host -e API_URL=$(API_URL) -e VUS=$${VUS:-10} -e HOLD=$${HOLD:-2m} grafana/k6:1.4.2 run --quiet - < load/shopassist.js; fi
 
 # --- Exploitation (module 15) --------------------------------------------------------------------------
 # Canary (module 15.5) : l'API de production envoie PERCENT % des conversations aux runtimes de la préproduction.
@@ -670,6 +671,24 @@ drift:                ## 15.3 Dérive : plan en lecture, code 2 si l'infrastruct
 	@$(AWS_TF) out=$$(mktemp) && { terraform plan -lock=false -detailed-exitcode -input=false -no-color -var staging=true $(DEPLOYED) > $$out; code=$$?; } ; \
 	grep -E '^  # .* (will|must) be|^\s+[~+-] [a-z_]+ += .* -> |^Plan:|No changes' $$out | sed 's/^  # //'; rm -f $$out; \
 	if [ $$code = 2 ]; then echo "Dérive détectée (code 2)"; fi; exit $$code
+
+# --- Fiabilité (module 16), sur la pile locale ----------------------------------------------------------
+LOCAL_API ?= http://localhost:8085        # pile locale du module 13 (le port 8080 peut être pris sur le poste)
+RELIABILITY = API_URL=$(LOCAL_API) $(PY) scripts/resilience.py
+reliability-map:      ## 16.1 Carte des défaillances et des protections en place (API locale)
+	@$(RELIABILITY) map
+
+ask:                  ## 16.2 Une question à l'API locale, avec les étapes de fiabilité : make ask Q="…" [AS=sarah|karim|ops]
+	@$(RELIABILITY) ask "$(Q)" $(if $(filter-out as,$(AS)),--user $(AS)) $(if $(THREAD),--thread $(THREAD))
+
+chaos:                ## 16.5 Expérience de chaos : make chaos TARGET=orders|knowledge|refund|router KIND=slow|error|invalid|down [DELAY=40]
+	@$(RELIABILITY) chaos --target $(TARGET) --kind $(or $(KIND),error) --delay $(or $(DELAY),40)
+
+chaos-stop:           ## Arrête une expérience (TARGET=all pour toutes)
+	@$(RELIABILITY) chaos --target $(or $(TARGET),all) --stop
+
+chaos-status:         ## Expériences actives et état des disjoncteurs
+	@$(RELIABILITY) status
 
 chaos-model:          ## Panne du modèle principal : make chaos-model CLOUD=azure MODEL=chat-main-eu
 	$(OPS) chaos-model --cloud $(CLOUD) --model $(MODEL)
