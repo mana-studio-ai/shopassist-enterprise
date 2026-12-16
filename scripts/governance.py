@@ -440,7 +440,7 @@ def who(principal: str) -> str:
     p = principal or "?"
     m = re.search(r"AWSReservedSSO_([A-Za-z]+)", p)
     if m:
-        return f"personne (SSO, {m.group(1)})"
+        return f"personne, SSO {m.group(1).replace('Access', '')}"
     if _EMAIL.search(p):
         return "personne : <utilisateur>"
     if "github" in p.lower() or "cicd" in p.lower() or "pipeline" in p.lower():
@@ -451,8 +451,8 @@ def who(principal: str) -> str:
 def tool(agent: str) -> str:
     """Outil à l'origine de l'appel, d'après l'agent utilisateur."""
     a = agent.lower()
-    for key, label in (("terraform", "via Terraform"), ("console", "via la console"), ("boto", "via un script Python"),
-                       ("aws-cli", "via la CLI"), ("python-urllib", "via un script Python"), ("azure-cli", "via la CLI"), ("gcloud", "via gcloud")):
+    for key, label in (("terraform", "Terraform"), ("console", "console"), ("boto", "script Python"),
+                       ("aws-cli", "CLI"), ("python-urllib", "script Python"), ("azure-cli", "CLI"), ("gcloud", "gcloud")):
         if key in a:
             return label
     return agent[:24] or "?"
@@ -460,12 +460,18 @@ def tool(agent: str) -> str:
 
 def audit(args) -> None:
     since = datetime.now(timezone.utc) - timedelta(hours=args.hours)
+    until = datetime.now(timezone.utc)
+    if args.window:   # fenêtre du jour, heure locale : 10:00-11:56
+        a, b = args.window.split("-")
+        day = datetime.now().astimezone()
+        since, until = (day.replace(hour=int(x[:2]), minute=int(x[3:5]), second=0, microsecond=0).astimezone(timezone.utc)
+                        for x in (a, b))
     rows = []
     if args.cloud in ("all", "aws"):
         ct = boto("cloudtrail")
         for ev_name in ("UpdateGuardrail", "CreateGuardrailVersion", "DeleteGuardrail"):
             for ev in ct.lookup_events(LookupAttributes=[{"AttributeKey": "EventName", "AttributeValue": ev_name}],
-                                       StartTime=since).get("Events", []):
+                                       StartTime=since, EndTime=until).get("Events", []):
                 detail = json.loads(ev["CloudTrailEvent"])
                 ui = detail.get("userIdentity", {})
                 principal = (ui.get("sessionContext", {}).get("sessionIssuer", {}) or {}).get("arn") or ui.get("arn", "?")
@@ -474,43 +480,45 @@ def audit(args) -> None:
                 for f in (params.get("contentPolicyConfig") or {}).get("filtersConfig", []):
                     if f.get("type") == "PROMPT_ATTACK":
                         change = f"PROMPT_ATTACK entrée={f.get('inputStrength')}"
-                rows.append([ev["EventTime"].astimezone().strftime("%d/%m %H:%M:%S"), "AWS CloudTrail", ev_name,
+                rows.append([ev["EventTime"].astimezone().strftime("%H:%M:%S"), "AWS", ev_name,
                              who(principal), change or tool(detail.get("userAgent", ""))])
     if args.cloud in ("all", "azure"):
         start = since.strftime("%Y-%m-%dT%H:%M:%SZ")
-        for ev in az("monitor", "activity-log", "list", "-g", RG, "--start-time", start,
-                     "--query", "[?contains(operationName.value, 'raiPolicies')]") or []:
+        end = until.strftime("%Y-%m-%dT%H:%M:%SZ")
+        for ev in az("monitor", "activity-log", "list", "--start-time", start, "--end-time", end,   # groupe parfois déjà détruit
+                     "--query", f"[?contains(operationName.value, 'raiPolicies') && resourceGroupName=='{RG}']") or []:
             if ev.get("status", {}).get("value") != "Succeeded":
                 continue
             caller = ev.get("caller", "?")
-            kind = "personne (Entra ID)" if _EMAIL.search(caller) else "identité : " + caller[:8] + "…"
+            kind = "personne, Entra ID" if _EMAIL.search(caller) else "identité : " + caller[:8] + "…"
             app = (ev.get("claims") or {}).get("appid", "")
-            via = {"04b07795-8ddb-461a-bbee-02f9e1bf7b46": "via la CLI ou Terraform",
+            via = {"04b07795-8ddb-461a-bbee-02f9e1bf7b46": "CLI ou Terraform",
                    "c44b4083-3bb0-49c1-b47d-974e53cbdf3c": "via le portail"}.get(app, "")
-            rows.append([datetime.fromisoformat(ev["eventTimestamp"].replace("Z", "+00:00")).astimezone().strftime("%d/%m %H:%M:%S"),
-                         "Azure journal d'activité", "/".join(ev["operationName"]["value"].split("/")[-2:]),
+            rows.append([datetime.fromisoformat(ev["eventTimestamp"].replace("Z", "+00:00")).astimezone().strftime("%H:%M:%S"),
+                         "Azure", "/".join(ev["operationName"]["value"].split("/")[-2:]),
                          kind, via or ev.get("resourceId", "").split("/")[-1]])
     if args.cloud in ("all", "gcp"):
         flt = ('protoPayload.serviceName="modelarmor.googleapis.com" AND protoPayload.methodName:"Template" '
-               f'AND timestamp>="{since.strftime("%Y-%m-%dT%H:%M:%SZ")}"')
+               f'AND timestamp>="{since.strftime("%Y-%m-%dT%H:%M:%SZ")}" AND timestamp<="{until.strftime("%Y-%m-%dT%H:%M:%SZ")}"')
         for ev in gcloud("logging", "read", flt, f"--project={gcp_project()}", "--limit=20") or []:
             pp = ev.get("protoPayload", {})
             if pp.get("methodName", "").endswith(("GetTemplate", "ListTemplates")) or (pp.get("status") or {}).get("code"):
                 continue
             principal = pp.get("authenticationInfo", {}).get("principalEmail", "?")
-            kind = ("identité : " + principal.split("@")[0]) if "gserviceaccount" in principal else "personne (compte Google)"
+            kind = ("identité : " + principal.split("@")[0]) if "gserviceaccount" in principal else "personne, compte Google"
             ua = (pp.get("requestMetadata") or {}).get("callerSuppliedUserAgent", "")
             mask_fields = tool(ua) if ua else ""
-            rows.append([datetime.fromisoformat(ev["timestamp"].replace("Z", "+00:00")[:26] + "+00:00" if "." in ev["timestamp"] else ev["timestamp"].replace("Z", "+00:00")).astimezone().strftime("%d/%m %H:%M:%S"),
-                         "GCP Cloud Audit Logs", pp.get("methodName", "?").split(".")[-1], kind,
+            rows.append([datetime.fromisoformat(ev["timestamp"].replace("Z", "+00:00")[:26] + "+00:00" if "." in ev["timestamp"] else ev["timestamp"].replace("Z", "+00:00")).astimezone().strftime("%H:%M:%S"),
+                         "Google", pp.get("methodName", "?").split(".")[-1], kind,
                          mask_fields or pp.get("resourceName", "").split("/")[-1]])
     rows.sort(key=lambda r: r[0])
     rows = [r for i, r in enumerate(rows)   # un même appel journalisé deux fois dans la même seconde
             if not (i and r[1:4] == rows[i - 1][1:4] and abs(int(r[0][-2:]) - int(rows[i - 1][0][-2:])) <= 1
                     and r[0][:-3] == rows[i - 1][0][:-3])]
-    say(f"Modifications des garde-fous depuis {args.hours} h")
+    say(f"Garde-fous modifiés le {since.astimezone():%d/%m} de {since.astimezone():%H:%M} à {until.astimezone():%H:%M}"
+        " (CloudTrail, journal d'activité Azure, Cloud Audit Logs)")
     if rows:
-        table(rows, ["Quand", "Journal", "Action", "Qui", "Détail"])
+        table(rows, ["Heure", "Cloud", "Action", "Qui", "Outil"])
     else:
         say("  aucune")
 
@@ -655,7 +663,7 @@ def main() -> int:
     s = sub.add_parser("policy-test"); s.add_argument("--cloud", default="all"); s.add_argument("--keys", action="store_true")
     s.set_defaults(fn=policy_test)
     s = sub.add_parser("audit"); s.add_argument("--cloud", default="all"); s.add_argument("--hours", type=int, default=2)
-    s.set_defaults(fn=audit)
+    s.add_argument("--window", help="fenêtre du jour, heure locale : 10:00-11:56"); s.set_defaults(fn=audit)
     s = sub.add_parser("hand-change"); s.add_argument("--cloud", default="all"); s.set_defaults(fn=hand_change)
     s = sub.add_parser("leftovers"); s.set_defaults(fn=leftovers)
     s = sub.add_parser("teardown-check"); s.set_defaults(fn=teardown_check)
