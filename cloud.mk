@@ -720,7 +720,9 @@ agent-registries:     ## 17.2 Ce que chaque registre de cloud sait des agents : 
 
 governance-apply:     ## 17.3 Garde-fous de plateforme des trois clouds (infra/envs/governance)
 	@$(TF)/governance init -input=false -backend-config=../../backend-aws.hcl >/dev/null
-	$(TF)/governance apply -input=false
+	@$(TF)/governance apply -auto-approve -input=false -no-color 2>&1 \
+	  | grep -E "^  # .* will be created|^Plan:|Creation complete|Apply complete|Error" | sed -E 's/ \[id=[^]]*\]//; s/^  # /  + /; s/ will be created//'
+
 
 org-policy-test:      ## 17.3 Ressource hors UE sur chaque cloud : doit être refusée (make org-policy-test CLOUD=azure)
 	@$(GOV) policy-test --cloud $(if $(filter aws azure gcp,$(CLOUD)),$(CLOUD),all) $(if $(KEYS),--keys)
