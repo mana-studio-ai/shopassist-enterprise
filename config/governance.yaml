@@ -62,7 +62,7 @@ agents:
     status: en service
     purpose: Politiques de la boutique et catalogue (RAG)
     risk: limité (transparence, article 50)
-    model: gemini-2.5-flash (europe-west1)
+    model: gemini-4-carbon (UE)
     identity: identité d'agent Agent Runtime
     tools: [search_knowledge, search_catalog]
     data: [aucune donnée personnelle]
@@ -77,7 +77,7 @@ agents:
     status: en service
     purpose: Rapports d'exploitation, code exécuté en bac à sable
     risk: minimal (usage interne)
-    model: gemini-2.5-flash (europe-west1)
+    model: gemini-4-carbon (UE)
     identity: compte de service shopassist-analyst
     tools: [run_code]
     data: [statistiques agrégées, sans donnée personnelle]

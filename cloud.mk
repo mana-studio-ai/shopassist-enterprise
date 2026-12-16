@@ -722,7 +722,7 @@ governance-apply:     ## 17.3 Garde-fous de plateforme des trois clouds (infra/e
 	@$(TF)/governance init -input=false -backend-config=../../backend-aws.hcl >/dev/null
 	$(TF)/governance apply -input=false
 
-policy-test:          ## 17.3 Ressource hors UE sur chaque cloud : doit être refusée (make policy-test CLOUD=azure)
+org-policy-test:      ## 17.3 Ressource hors UE sur chaque cloud : doit être refusée (make org-policy-test CLOUD=azure)
 	@$(GOV) policy-test --cloud $(or $(CLOUD),all)
 
 audit-guardrails:     ## 17.4 Qui a modifié les garde-fous ? make audit-guardrails [CLOUD=aws] [HOURS=2]
