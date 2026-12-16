@@ -9,4 +9,4 @@ models:
   gcp:   { id: "gemini-2.5-pro" }
 tools: [evaluate_refund]
 agent_card_version: 1.0.3
-eval_dataset: golden@1.6.0
+eval_dataset: golden@1.7.0
