@@ -22,6 +22,11 @@ variable "aws_profile" {
   default = "formation"
 }
 variable "gcp_project" { type = string }
+variable "gcp_organization" {
+  type        = bool
+  default     = false
+  description = "Le projet appartient à une organisation Google Cloud (sinon, pas de politique d'organisation possible)"
+}
 variable "azure_resource_group" {
   type    = string
   default = "rg-shopassist-dev"
@@ -76,7 +81,7 @@ resource "aws_iam_role_policy" "region_guard" {
 # --- Azure ----------------------------------------------------------------------------------------------
 data "azurerm_resource_group" "project" { name = var.azure_resource_group }
 data "azurerm_policy_definition" "allowed_locations" { display_name = "Allowed locations" }
-data "azurerm_policy_definition" "ai_no_keys" { display_name = "Azure AI Services resources should have key access disabled (disable local authentication)" }
+data "azurerm_policy_definition" "ai_local_auth" { display_name = "Azure AI Services resources should have key access disabled (disable local authentication)" }
 
 resource "azurerm_resource_group_policy_assignment" "allowed_locations" {
   name                 = "regions-ue"
@@ -85,20 +90,25 @@ resource "azurerm_resource_group_policy_assignment" "allowed_locations" {
   policy_definition_id = data.azurerm_policy_definition.allowed_locations.id
   parameters           = jsonencode({ listOfAllowedLocations = { value = var.allowed_regions.azure } })
 }
-resource "azurerm_resource_group_policy_assignment" "ai_no_keys" {
+resource "azurerm_resource_group_policy_assignment" "ai_local_auth" {
   name                 = "ia-sans-cles"
   display_name         = "ShopAssist : services d'IA sans clé d'accès"
   resource_group_id    = data.azurerm_resource_group.project.id
-  policy_definition_id = data.azurerm_policy_definition.ai_no_keys.id
+  policy_definition_id = data.azurerm_policy_definition.ai_local_auth.id
   parameters           = jsonencode({ effect = { value = "Audit" } })
 }
 
 # --- Google Cloud ---------------------------------------------------------------------------------------
+# Les politiques d'organisation exigent une organisation (Cloud Identity ou Workspace) : le rôle
+# Administrateur des règles d'administration ne s'attribue qu'à ce niveau. Un projet isolé, comme celui
+# de la formation, reçoit un refus 403 : gcp_organization = true une fois le projet rattaché.
 resource "google_project_service" "orgpolicy" {
+  count              = var.gcp_organization ? 1 : 0
   service            = "orgpolicy.googleapis.com"
   disable_on_destroy = false
 }
 resource "google_org_policy_policy" "locations" {
+  count  = var.gcp_organization ? 1 : 0
   name   = "projects/${var.gcp_project}/policies/gcp.resourceLocations"
   parent = "projects/${var.gcp_project}"
   spec {
@@ -109,6 +119,7 @@ resource "google_org_policy_policy" "locations" {
   depends_on = [google_project_service.orgpolicy]
 }
 resource "google_org_policy_policy" "no_sa_keys" {
+  count  = var.gcp_organization ? 1 : 0
   name   = "projects/${var.gcp_project}/policies/iam.disableServiceAccountKeyCreation"
   parent = "projects/${var.gcp_project}"
   spec {
