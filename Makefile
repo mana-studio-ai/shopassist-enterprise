@@ -1,13 +1,13 @@
 .PHONY: help install test test-mcp test-orders test-refund test-knowledge test-analyst test-orchestrator test-api up down dev dev-naive api-dev api-dev-naive scenarios eval console-build console-dev
-COMPONENTS = mcp-servers/orders agents/orders-strands agents/refund-maf agents/knowledge-adk agents/analyst core/orchestrator api
+COMPONENTS = mcp-servers/orders agents/orders-strands agents/refund-maf agents/knowledge-adk agents/analyst challenge/loyalty-agent core/orchestrator api
 
 help:                 ## Liste des commandes
 	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk -F':.*?## ' '{printf "  %-22s %s\n", $$1, $$2}'
 install:              ## Crée un environnement Python par composant (cf. docs/adr/0001)
 	@for c in $(COMPONENTS); do echo "→ $$c"; (cd $$c && uv venv -q .venv && uv pip install -q --prerelease=allow --python .venv/bin/python -e ".[test]"); done
-test: test-mcp test-orders test-refund test-knowledge test-analyst test-orchestrator test-api  ## Lance tous les tests
+test: test-mcp test-orders test-refund test-knowledge test-analyst test-loyalty test-orchestrator test-api  ## Lance tous les tests
 # Les tests n'appellent jamais un cloud, même si le shell ou .env définit LLM_PROVIDER=bedrock (pile Docker).
-test test-mcp test-orders test-refund test-knowledge test-analyst test-orchestrator test-api: export LLM_PROVIDER := fake
+test test-mcp test-orders test-refund test-knowledge test-analyst test-loyalty test-orchestrator test-api: export LLM_PROVIDER := fake
 # Ni les ressources AWS branchées par .env (mémoire, Code Interpreter, garde-fou, passerelle, orchestrateur distant).
 CLOUD_VARS = AGENTCORE_TARGET AGENTCORE_MEMORY_ID CODE_INTERPRETER_ID GUARDRAIL_ID GUARDRAIL_VERSION KNOWLEDGE_BACKEND TOOLS_GATEWAY_URL \
              TOOLS_GATEWAY_TARGET GATEWAY_CLIENT_SECRET_NAME ORCHESTRATOR_URL ORCHESTRATOR_TOKEN KEY_VAULT_URL
@@ -28,6 +28,8 @@ test-knowledge:       ## Agent Connaissance (Google ADK, A2A 1.0)
 	cd agents/knowledge-adk && $(PYTEST)
 test-analyst:         ## Agent Analyste (LangGraph + bac à sable, A2A 1.0)
 	cd agents/analyst && $(PYTEST)
+test-loyalty:         ## Agent Fidélité et son serveur d'outils (défi final, module 18)
+	cd challenge/loyalty-agent && $(PYTEST)
 test-api:             ## API (chat, approbations, sécurité), sur la pile locale
 	cd api && $(PYTEST)
 BACKEND ?= local

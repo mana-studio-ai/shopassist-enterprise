@@ -63,6 +63,21 @@ services:
     healthcheck:
       <<: *health
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9004/.well-known/agent-card.json', timeout=3)"]
+  # Défi final (module 18) : agent Fidélité et son serveur d'outils (même image, LOYALTY_MODE=mcp)
+  loyalty-tools:
+    build: { context: ., dockerfile: challenge/loyalty-agent/Dockerfile }
+    environment: { LOYALTY_MODE: mcp, PORT: "8105", MCP_ALLOWED_HOSTS: "loyalty-tools:*" }
+    healthcheck:
+      <<: *health
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8105/ping', timeout=3)"]
+  loyalty:
+    build: { context: ., dockerfile: challenge/loyalty-agent/Dockerfile }
+    environment: { PUBLIC_URL: "http://loyalty:9005/", LOYALTY_TOOLS_URL: "http://loyalty-tools:8105/mcp" }
+    ports: ["${LOYALTY_PORT:-9005}:9005"]
+    depends_on: { loyalty-tools: { condition: service_healthy } }
+    healthcheck:
+      <<: *health
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9005/.well-known/agent-card.json', timeout=3)"]
   api:
     build: { context: ., dockerfile: api/Dockerfile }
     # L'orchestrateur tourne dans l'API : LLM_PROVIDER=bedrock active le routage par Nova Micro.
@@ -77,6 +92,7 @@ services:
       knowledge: { condition: service_healthy }
       refund: { condition: service_healthy }
       analyst: { condition: service_healthy }
+      loyalty: { condition: service_healthy }
     healthcheck:
       <<: *health
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=3)"]

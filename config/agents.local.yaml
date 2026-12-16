@@ -16,3 +16,7 @@ agents:
     url: http://localhost:9004
     protocol: "1.0"
     auth: header-local
+  loyalty:          # défi final (module 18)
+    url: http://localhost:9005
+    protocol: "1.0"
+    auth: header-local

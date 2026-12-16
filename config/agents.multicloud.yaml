@@ -8,3 +8,4 @@ agents:
   refund:    { url: "${FOUNDRY_PROJECT_ENDPOINT}/agents/refund/endpoint/protocols/a2a", cloud: azure, version: 1.x, protocol: "1.0", auth: entra-federated, timeout_s: 60 }
   knowledge: { url: "${GCP_AGENT_KNOWLEDGE_URL}", cloud: gcp, version: 1.x, protocol: "adk-rest", auth: gcp-adk-wif, timeout_s: 90 }
   analyst:   { url: "${GCP_AGENT_ANALYST_URL}", cloud: gcp, version: 1.x, protocol: "1.0", auth: gcp-wif, timeout_s: 90 }
+  loyalty:   { url: "agentcore://loyalty", cloud: aws, version: 1.x, protocol: "1.0", auth: aws-sigv4, timeout_s: 60 }   # défi final (module 18)

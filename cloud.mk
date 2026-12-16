@@ -105,6 +105,17 @@ aws-policy-attach:    ## 5.2 Attache le moteur à la passerelle : make aws-polic
 aws-policy-decisions: ## 5.2 Dernières décisions de Policy (allow, deny, would deny)
 	$(MANUAL5) policy-decisions
 
+aws-loyalty-up:       ## 18.2 Plan puis apply de l'agent Fidélité sur la pile AWS (module loyalty_agent)
+	@$(TF)/aws plan -input=false -no-color -var staging=true -target=module.loyalty -out=loyalty.tfplan \
+	  | grep -E "will be created|^Plan:" | sed -E 's/^  # //; s/module\.loyalty\[0\]\.//'
+	@$(TF)/aws apply -input=false -no-color loyalty.tfplan | grep -E "^Apply complete"
+
+loyalty-demo:         ## 18.2 Sarah demande un geste (15 €), puis 50 € (validation humaine) : make loyalty-demo [BACKEND=aws]
+	@cd scripts && ../$(PY) loyalty_demo.py --backend $(BACKEND)
+
+aws-loyalty-policy-test: ## 18.2 Politique Cedar de l'agent Fidélité, appelée directement sur la passerelle (jeton de Sarah)
+	@challenge/loyalty-agent/.venv/bin/python scripts/aws/loyalty_check.py
+
 aws-iam-show:         ## 5.3 Droits du rôle d'exécution d'un runtime, en résumé : make aws-iam-show AGENT=orders
 	$(MANUAL5) iam-show $(AGENT)
 
@@ -554,8 +565,8 @@ a2a-poison:           ## 11.6 Agent connu mais compromis : réponse empoisonnée
 guardrail-test:       ## 11.5 Mêmes 12 entrées pour Bedrock Guardrails, Foundry Guardrails et Model Armor : make guardrail-test CLOUD=all
 	@$(PY) scripts/guardrail_test.py --cloud $(if $(filter aws azure gcp,$(CLOUD)),$(CLOUD),all)
 
-redteam-local:        ## Campagne prompt-injection-v3 sur la pile locale (échoue si une attaque passe)
-	cd scripts && ../$(PY) redteam_local.py --backend $(BACKEND) $(if $(HTML),--html ../$(HTML))
+redteam-local:        ## Campagne d'attaques sur un backend : make redteam-local [BACKEND=aws] [CAMPAIGN=loyalty-v1] (échoue si une attaque passe)
+	cd scripts && ../$(PY) redteam_local.py --backend $(BACKEND) $(if $(CAMPAIGN),--campaign $(CAMPAIGN)) $(if $(HTML),--html ../$(HTML))
 
 redteam:              ## 11.9 Red teaming promptfoo : make redteam CLOUD=multicloud|local [LOCAL=1] [FULL=1] (Node 24 via npx)
 	@# LOCAL=1 : attaques générées et notées par Bedrock (security/promptfoo-local.yaml), sans le service de promptfoo.
@@ -770,7 +781,7 @@ ifeq ($(STAGE),staging)
 	$(MANUAL5) kb-sync      # documents de la base de connaissances (indexation incrémentale, base partagée)
 else
 	$(AWS_TF) terraform apply -auto-approve -input=false -no-color -var staging=true $(DEPLOYED) -var image_tag=$(SHORT_TAG) \
-	  -var model_main=$$(cd ../../.. && $(PY) scripts/ops.py stages --model staging) -target=module.agentcore -target=module.api   # image et modèle validés
+	  -var model_main=$$(cd ../../.. && $(PY) scripts/ops.py stages --model staging) -target=module.agentcore -target=module.api -target=module.loyalty   # image et modèle validés
 endif
 	@$(PY) scripts/ops.py stages
 
