@@ -305,6 +305,9 @@ def policy_test(args) -> None:
                 "--only-show-errors", "-o", "none")
         refused = r.returncode != 0
         why = next((ln for ln in r.stderr.splitlines() if "RequestDisallowedByPolicy" in ln or "policy" in ln.lower()), r.stderr.strip()[:160])
+        m = re.search(r'"policyAssignment":\{"name":"([^"]+)"', r.stderr)
+        if "RequestDisallowedByPolicy" in r.stderr:
+            why = "RequestDisallowedByPolicy, affectation « " + (m.group(1) if m else "?") + " »"
         say(f"  → {'REFUSÉ' if refused else 'ACCEPTÉ'} : {why[:150] if refused else 'aucune politique ne s’applique'}")
         if not refused:
             run("az", "storage", "account", "delete", "-n", name, "-g", RG, "--yes")
@@ -335,6 +338,8 @@ def policy_test(args) -> None:
             results.append(False)
         except Exception as exc:
             msg = str(exc)
+            if "explicit deny" in msg:
+                msg = "AccessDenied, refus explicite d'une politique (garde-fou-regions-ue)"
             say(f"  → REFUSÉ : {msg[msg.find('AccessDenied'):][:150] if 'AccessDenied' in msg else msg[:150]}")
             results.append(True)
     if args.cloud in ("all", "gcp") and args.keys:
