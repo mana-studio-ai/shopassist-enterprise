@@ -494,7 +494,7 @@ all-up:               ## Déploie les trois backends complets (Terraform + appli
 all-down:             ## Détruit les trois backends (garde observabilité, CI/CD et backends de state)
 	@for e in multicloud gcp azure aws; do $(TF)/$$e destroy -auto-approve; done
 
-teardown-all:         ## Détruit tout, dans l'ordre (question finale sur les backends de state)
+teardown-all:         ## Détruit tout, dans l'ordre, puis make teardown-check (backends de state gardés sauf DELETE_STATE=1)
 	@for e in governance multicloud observability cicd aws azure gcp; do \
 	  case $$e in observability|azure) b=azure;; gcp) b=gcp;; *) b=aws;; esac; \
 	  printf "→ %-14s" $$e; start=$$(date +%s); \
@@ -502,7 +502,7 @@ teardown-all:         ## Détruit tout, dans l'ordre (question finale sur les ba
 	            $(TF)/$$e destroy -auto-approve -input=false -no-color 2>&1; } | grep -E "^Destroy complete|^Error:" | head -1 ); \
 	  echo "$${res:-état vide} ($$(( ($$(date +%s) - start) / 60 )) min)"; done
 	@$(GOV) teardown-check
-	@read -p "Supprimer aussi les backends de state ? (o/N) " r; [ "$$r" = o ] && scripts/bootstrap-state.sh --delete all || echo "Backends conservés."
+	@if [ "$(DELETE_STATE)" = 1 ]; then scripts/bootstrap-state.sh --delete all; else echo "Backends de state conservés (DELETE_STATE=1 pour les supprimer)."; fi
 
 # --- Sécurité (module 11) ------------------------------------------------------------------------------
 mcp-scan:             ## Analyse des descriptions d'outils MCP : make mcp-scan URL=http://localhost:8199/mcp

@@ -485,8 +485,10 @@ def audit(args) -> None:
     if args.cloud in ("all", "azure"):
         start = since.strftime("%Y-%m-%dT%H:%M:%SZ")
         end = until.strftime("%Y-%m-%dT%H:%M:%SZ")
-        for ev in az("monitor", "activity-log", "list", "--start-time", start, "--end-time", end,   # groupe parfois déjà détruit
-                     "--query", f"[?contains(operationName.value, 'raiPolicies') && resourceGroupName=='{RG}']") or []:
+        events = az("monitor", "activity-log", "list", "--start-time", start, "--end-time", end,   # groupe parfois déjà détruit
+                    "--namespace", "Microsoft.CognitiveServices", "--max-events", "2000",
+                    "--query", "[?contains(operationName.value, 'raiPolicies')]") or []
+        for ev in [e for e in events if (e.get("resourceGroupName") or "").lower() == RG.lower()]:
             if ev.get("status", {}).get("value") != "Succeeded":
                 continue
             caller = ev.get("caller", "?")
@@ -535,19 +537,32 @@ def gcp_reasoning_engines(project: str) -> list[str]:
 
 
 # --- 17.5 Démonter proprement ------------------------------------------------------------------------------
+def project_kms_keys() -> list[str]:
+    """Clés KMS client actives, hors socle du compte (IAM Identity Center, amorçage CDK)."""
+    kms, keys = boto("kms"), []
+    cdk = {a.get("TargetKeyId") for a in kms.list_aliases()["Aliases"] if a["AliasName"].startswith("alias/cdk-")}
+    for k in kms.list_keys()["Keys"]:
+        m = kms.describe_key(KeyId=k["KeyId"])["KeyMetadata"]
+        if m["KeyState"] == "Enabled" and m["KeyManager"] == "CUSTOMER" and k["KeyId"] not in cdk \
+                and "Identity Center" not in m.get("Description", ""):
+            keys.append(k["KeyId"][:4])
+    return keys
+
+
 def teardown_check(_args) -> None:
     """Ce qui reste après la destruction, et ce qui continue de coûter."""
     left = []
     say("AWS (eu-central-1)")
     checks = [
         ("runtimes AgentCore", lambda: [r["agentRuntimeName"] for r in boto("bedrock-agentcore-control").list_agent_runtimes()["agentRuntimes"]]),
-        ("dépôts ECR", lambda: [r["repositoryName"] for r in boto("ecr").describe_repositories()["repositories"]]),
-        ("services ECS", lambda: [a.split("/")[-1] for a in boto("ecs").list_clusters()["clusterArns"]]),
+        ("dépôts ECR", lambda: [r["repositoryName"] for r in boto("ecr").describe_repositories()["repositories"]
+                                if not r["repositoryName"].startswith("cdk-")]),
+        ("services ECS", lambda: [c["clusterName"] for c in boto("ecs").describe_clusters(
+            clusters=boto("ecs").list_clusters()["clusterArns"] or ["default"])["clusters"]
+            if c.get("activeServicesCount") or c.get("runningTasksCount")]),
         ("garde-fous Bedrock", lambda: [g["name"] for g in boto("bedrock").list_guardrails()["guardrails"]]),
         ("bases de connaissances", lambda: [k["name"] for k in boto("bedrock-agent").list_knowledge_bases()["knowledgeBaseSummaries"]]),
-        ("clés KMS actives", lambda: [k["KeyId"][:4] for k in boto("kms").list_keys()["Keys"]
-                                     if boto("kms").describe_key(KeyId=k["KeyId"])["KeyMetadata"]["KeyState"] == "Enabled"
-                                     and boto("kms").describe_key(KeyId=k["KeyId"])["KeyMetadata"]["KeyManager"] == "CUSTOMER"]),
+        ("clés KMS actives", lambda: [k for k in project_kms_keys()]),
         ("groupes de journaux", lambda: [g["logGroupName"] for g in boto("logs").describe_log_groups(logGroupNamePrefix="/aws/bedrock-agentcore")["logGroups"]]),
     ]
     for label, fn in checks:
@@ -597,7 +612,7 @@ def teardown_check(_args) -> None:
     say(f"  {'OK ' if not buckets else '!! '} buckets (hors state Terraform) : {len(buckets)}")
     left += ["GCP buckets"] if buckets else []
     say(f"\n{'Rien ne reste.' if not left else str(len(left)) + ' point(s) à vérifier : ' + ', '.join(left)}")
-    say("Conservés volontairement : backends de state Terraform, budgets et leurs alertes.")
+    say("Conservés volontairement : backends de state Terraform, budgets, socle du compte AWS (IAM Identity Center, amorçage CDK).")
 
 
 def leftovers(args) -> None:
