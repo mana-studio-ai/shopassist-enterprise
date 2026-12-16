@@ -173,6 +173,8 @@ def gcp_agents() -> dict[str, dict]:
             continue
         for item in items or []:
             text = json.dumps(item).lower()
+            if "googleapis.com:locations:global" in text:   # agents fournis par Google (Workspace), pas les nôtres
+                continue
             name = next((n for n in AGENTS if n in text), item.get("displayName") or item.get("name", "?").split("/")[-1])
             labels = item.get("labels") or {}
             found.setdefault(name, {"owner": labels.get("owner", "—"), "where": f"Agent Registry ({loc})",
@@ -219,7 +221,7 @@ def report(args) -> None:
                 if a and a["cloud"] == cloud:
                     gaps.append(f"{name} : déclaré sur {CLOUD_NAMES[cloud]}, introuvable dans son registre")
             else:
-                row.append(f"oui ({got['owner']})")
+                row.append("oui" if got["owner"] == "—" else f"oui ({got['owner']})")
                 if not a:
                     gaps.append(f"{name} : tourne sur {CLOUD_NAMES[cloud]} sans fiche (agent fantôme)")
                 elif a["cloud"] != cloud:
@@ -230,9 +232,27 @@ def report(args) -> None:
             gaps.append(f"{name} : revue des accès en retard de {(today - next_review(a)).days} jours ({a['owner']})")
         rows.append(row)
     table(rows, ["Agent", "Déclaré", "AWS", "Azure", "Google Cloud"])
+    gaps += entra_orphans()
     say(f"\n{len(gaps)} écart(s) :" if gaps else "\nAucun écart.")
     for g in gaps:
         say(f"  - {g}")
+
+
+def entra_orphans() -> list[str]:
+    """Identités d'agents Entra dont la ressource Foundry n'existe plus."""
+    try:
+        data = az("rest", "--method", "get", "--url",
+                  "https://graph.microsoft.com/beta/servicePrincipals/microsoft.graph.agentIdentity?$select=tags&$top=100")
+        accounts = {a["name"] for a in az("cognitiveservices", "account", "list") or []}
+    except RuntimeError:
+        return []
+    orphans: dict[str, int] = {}
+    for sp in data.get("value", []):
+        tags = dict(x.split(":", 1) for x in sp.get("tags") or [] if ":" in x)
+        acc = tags.get("accountName")
+        if acc and acc not in accounts:
+            orphans[acc] = orphans.get(acc, 0) + 1
+    return [f"Entra : {n} identité(s) d'agents orpheline(s), ressource Foundry {acc} supprimée" for acc, n in orphans.items()]
 
 
 def registries(args) -> None:
