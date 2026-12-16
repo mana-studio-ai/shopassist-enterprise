@@ -350,13 +350,16 @@ def hand_change(args) -> None:
         for f in filters:
             if f["type"] == "PROMPT_ATTACK":
                 before, f["inputStrength"] = f["inputStrength"], "LOW"
-        keep = {k: g[k] for k in ("name", "blockedInputMessaging", "blockedOutputsMessaging", "kmsKeyArn") if k in g}
+        keep = {k: g[k] for k in ("name", "blockedInputMessaging", "blockedOutputsMessaging") if k in g}
+        if g.get("kmsKeyArn"):
+            keep["kmsKeyId"] = g["kmsKeyArn"]
         extra = {}
         if g.get("sensitiveInformationPolicy"):
             sip = g["sensitiveInformationPolicy"]
-            extra["sensitiveInformationPolicyConfig"] = {
-                "piiEntitiesConfig": [{k: e[k] for k in ("type", "action")} for e in sip.get("piiEntities", [])]} \
-                if sip.get("piiEntities") else {}
+            extra["sensitiveInformationPolicyConfig"] = {k: v for k, v in {
+                "piiEntitiesConfig": [{k: e[k] for k in ("type", "action") if k in e} for e in sip.get("piiEntities", [])],
+                "regexesConfig": [{k: e[k] for k in ("name", "description", "pattern", "action") if k in e}
+                                  for e in sip.get("regexes", [])]}.items() if v}
         if g.get("topicPolicy"):
             extra["topicPolicyConfig"] = {"topicsConfig": [{k: tp[k] for k in ("name", "definition", "examples", "type") if k in tp}
                                                            for tp in g["topicPolicy"]["topics"]]}
