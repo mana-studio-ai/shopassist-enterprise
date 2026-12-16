@@ -38,7 +38,7 @@ variable "allowed_regions" {
 locals {
   # Services globaux (sans région) : exclus du refus, comme dans l'exemple de SCP d'AWS
   aws_global_services = ["iam:*", "sts:*", "organizations:*", "account:*", "support:*", "budgets:*", "ce:*",
-    "cloudfront:*", "route53:*", "waf:*", "health:*", "trustedadvisor:*", "sso:*", "identitystore:*"]
+  "cloudfront:*", "route53:*", "waf:*", "health:*", "trustedadvisor:*", "sso:*", "identitystore:*"]
   aws_region_guard = jsonencode({
     Version = "2012-10-17"
     Statement = [{
