@@ -110,7 +110,7 @@ module "agentcore" {
 # runtimes et API séparés. En entreprise, c'est un autre compte AWS avec le même code Terraform.
 module "agentcore_staging" {
   source               = "../../modules/aws/agentcore"
-  owners                 = local.owners
+  owners               = local.owners
   count                = var.staging ? 1 : 0
   project              = var.project
   environment          = "staging"

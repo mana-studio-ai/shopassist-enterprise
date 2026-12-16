@@ -295,9 +295,14 @@ def policy_test(args) -> None:
         results.append(refused)
     if args.cloud in ("all", "aws"):
         bucket = f"shopassist-us-{stamp}"
-        say(f"\nAWS : bucket S3 {bucket} en us-east-1 (session de l'équipe projet, garde-fou de région)")
         try:
-            s3 = guarded_session().client("s3", region_name="us-east-1")
+            session, who_ = guarded_session(), "rôle de l'équipe projet"
+        except Exception:
+            import boto3
+            session, who_ = boto3.Session(profile_name=AWS_PROFILE), "session d'administration, rôle d'équipe absent"
+        say(f"\nAWS : bucket S3 {bucket} en us-east-1 ({who_})")
+        try:
+            s3 = session.client("s3", region_name="us-east-1")
             s3.create_bucket(Bucket=bucket)
             say("  → ACCEPTÉ : aucune politique ne s’applique")
             s3.delete_bucket(Bucket=bucket)
@@ -306,7 +311,20 @@ def policy_test(args) -> None:
             msg = str(exc)
             say(f"  → REFUSÉ : {msg[msg.find('AccessDenied'):][:150] if 'AccessDenied' in msg else msg[:150]}")
             results.append(True)
-    say(f"\n{sum(results)}/{len(results)} création(s) hors UE refusée(s).")
+    if args.cloud in ("all", "gcp") and args.keys:
+        sa = f"shopassist-analyst@{gcp_project()}.iam.gserviceaccount.com"
+        say(f"\nGoogle Cloud : clé téléchargeable pour le compte de service shopassist-analyst")
+        r = run("gcloud", "iam", "service-accounts", "keys", "create", "/dev/null", f"--iam-account={sa}",
+                f"--project={gcp_project()}")
+        refused = r.returncode != 0
+        why = next((ln for ln in r.stderr.splitlines() if "constraint" in ln.lower() or "precondition" in ln.lower()),
+                   r.stderr.strip()[:160])
+        say(f"  → {'REFUSÉ' if refused else 'ACCEPTÉ'} : {why[:150] if refused else 'clé créée'}")
+        if not refused:
+            for k in gcloud("iam", "service-accounts", "keys", "list", f"--iam-account={sa}", "--managed-by=user") or []:
+                run("gcloud", "iam", "service-accounts", "keys", "delete", k["name"].split("/")[-1], f"--iam-account={sa}", "--quiet")
+        results.append(refused)
+    say(f"\n{sum(results)}/{len(results)} création(s) interdite(s) refusée(s).")
 
 
 def guarded_session():
@@ -381,6 +399,17 @@ def audit(args) -> None:
         say("  aucune")
 
 
+def gcp_reasoning_engines(project: str) -> list[str]:
+    """Agents déployés sur Agent Runtime (API reasoningEngines de Vertex AI)."""
+    import urllib.request
+    token = run("gcloud", "auth", "print-access-token").stdout.strip()
+    url = (f"https://{GCP_REGION}-aiplatform.googleapis.com/v1/projects/{project}/locations/{GCP_REGION}/reasoningEngines")
+    req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}", "x-goog-user-project": project})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        data = json.loads(r.read() or b"{}")
+    return [e.get("displayName", "?") for e in data.get("reasoningEngines", [])]
+
+
 # --- 17.5 Démonter proprement ------------------------------------------------------------------------------
 def teardown_check(_args) -> None:
     """Ce qui reste après la destruction, et ce qui continue de coûter."""
@@ -420,7 +449,6 @@ def teardown_check(_args) -> None:
     project = gcp_project()
     gchecks = [
         ("services Cloud Run", ["run", "services", "list", f"--region={GCP_REGION}"]),
-        ("agents Agent Runtime", ["ai", "reasoning-engines", "list", f"--region={GCP_REGION}"]),
         ("instances Spanner", ["spanner", "instances", "list"]),
         ("dépôts Artifact Registry", ["artifacts", "repositories", "list", f"--location={GCP_REGION}"]),
     ]
@@ -431,6 +459,12 @@ def teardown_check(_args) -> None:
             items = [] if "not enabled" in str(exc) or "SERVICE_DISABLED" in str(exc) else [f"illisible : {str(exc)[:40]}"]
         say(f"  {'OK ' if not items else '!! '} {label} : {len(items)}")
         left += [f"GCP {label}"] if items else []
+    try:
+        engines = gcp_reasoning_engines(project)
+    except Exception as exc:
+        engines = [f"illisible : {str(exc)[:40]}"]
+    say(f"  {'OK ' if not engines else '!! '} agents Agent Runtime : {len(engines)}" + (f" ({', '.join(engines[:3])})" if engines else ""))
+    left += ["GCP agents Agent Runtime"] if engines else []
     try:
         buckets = [b["name"] for b in gcloud("storage", "buckets", "list", f"--project={project}") or []
                    if "tfstate" not in b["name"] and "state" not in b["name"]]
@@ -448,7 +482,8 @@ def main() -> int:
     s = sub.add_parser("sheet"); s.add_argument("agent"); s.set_defaults(fn=sheet)
     s = sub.add_parser("report"); s.add_argument("--live", action="store_true"); s.set_defaults(fn=report)
     s = sub.add_parser("registries"); s.add_argument("agent", nargs="?", default="orders"); s.set_defaults(fn=registries)
-    s = sub.add_parser("policy-test"); s.add_argument("--cloud", default="all"); s.set_defaults(fn=policy_test)
+    s = sub.add_parser("policy-test"); s.add_argument("--cloud", default="all"); s.add_argument("--keys", action="store_true")
+    s.set_defaults(fn=policy_test)
     s = sub.add_parser("audit"); s.add_argument("--cloud", default="all"); s.add_argument("--hours", type=int, default=2)
     s.set_defaults(fn=audit)
     s = sub.add_parser("teardown-check"); s.set_defaults(fn=teardown_check)
