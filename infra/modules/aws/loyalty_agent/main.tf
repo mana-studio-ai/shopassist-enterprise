@@ -56,11 +56,17 @@ locals {
   OTEL_PYTHON_CONFIGURATOR = "aws_configurator", OTEL_EXPORTER_OTLP_PROTOCOL = "http/protobuf" }
   runtimes = {
     loyalty = { protocol = "A2A", port = "9000", headers = [local.customer_header, local.user_header],
-      env = { LOYALTY_TOOLS_URL = "agentcore-gateway://${var.gateway_name}", TOOLS_GATEWAY_TARGET = "loyalty-tools" } }
+    env = { LOYALTY_TOOLS_URL = "agentcore-gateway://${var.gateway_name}", TOOLS_GATEWAY_TARGET = "loyalty-tools" } }
     mcp_loyalty = { protocol = "MCP", port = "8000", headers = [local.customer_header],
     env = { LOYALTY_MODE = "mcp", MCP_ALLOWED_HOSTS = "*", STRICT_IDENTITY = "true" } }
   }
   tags = merge(var.tags, { Owner = var.owner, Agent = "loyalty" })
+  # L'agent retrouve la passerelle par son nom ; le serveur d'outils n'a besoin que du socle
+  specific = {
+    loyalty = [{ Effect = "Allow", Action = ["bedrock-agentcore:ListGateways"], Resource = "*" },
+    { Effect = "Allow", Action = ["bedrock-agentcore:GetGateway"], Resource = [var.gateway_arn] }]
+    mcp_loyalty = []
+  }
 }
 
 # --- Identité : un rôle par runtime. L'agent lit la passerelle ; le serveur d'outils, rien de plus que le socle ---
@@ -86,10 +92,7 @@ resource "aws_iam_role_policy" "runtime" {
     { Effect = "Allow", Action = ["logs:DescribeLogGroups"], Resource = "*" },
     { Effect = "Allow", Action = ["xray:PutTraceSegments", "xray:PutTelemetryRecords", "xray:GetSamplingRules",
     "xray:GetSamplingTargets"], Resource = "*" },
-    ], each.key == "loyalty" ? [
-    { Effect = "Allow", Action = ["bedrock-agentcore:ListGateways"], Resource = "*" },
-    { Effect = "Allow", Action = ["bedrock-agentcore:GetGateway"], Resource = [var.gateway_arn] },
-  ] : []) })
+  ], local.specific[each.key]) })
 }
 
 # --- Runtimes : l'agent (A2A) et ses outils (MCP), même image ------------------------------------------
@@ -114,8 +117,8 @@ resource "aws_bedrockagentcore_agent_runtime" "this" {
   protocol_configuration { server_protocol = each.value.protocol }
   environment_variables = merge(local.common, local.otel, each.value.env, { PORT = each.value.port })
   request_header_configuration { request_header_allowlist = each.value.headers }
-  tags                  = local.tags
-  depends_on            = [aws_iam_role_policy.runtime]
+  tags       = local.tags
+  depends_on = [aws_iam_role_policy.runtime]
 }
 
 # --- Passerelle : la cible loyalty-tools, que la passerelle a le droit d'appeler -------------------------
@@ -123,7 +126,7 @@ resource "aws_iam_role_policy" "gateway" {
   name = "loyalty-tools"
   role = var.gateway_role_name
   policy = jsonencode({ Version = "2012-10-17", Statement = [{ Effect = "Allow",
-    Action   = ["bedrock-agentcore:InvokeAgentRuntime"],
+    Action = ["bedrock-agentcore:InvokeAgentRuntime"],
   Resource = ["${aws_bedrockagentcore_agent_runtime.this["mcp_loyalty"].agent_runtime_arn}*"] }] })
 }
 resource "aws_bedrockagentcore_gateway_target" "loyalty" {
