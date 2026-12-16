@@ -78,7 +78,7 @@ agents:
     purpose: Rapports d'exploitation, code exécuté en bac à sable
     risk: minimal (usage interne)
     model: gemini-4-carbon (UE)
-    identity: compte de service shopassist-dev-analyst
+    identity: compte de service shopassist-analyst
     tools: [run_code]
     data: [statistiques agrégées, sans donnée personnelle]
     version: 1.0.0

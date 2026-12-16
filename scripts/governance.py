@@ -312,8 +312,8 @@ def policy_test(args) -> None:
             say(f"  → REFUSÉ : {msg[msg.find('AccessDenied'):][:150] if 'AccessDenied' in msg else msg[:150]}")
             results.append(True)
     if args.cloud in ("all", "gcp") and args.keys:
-        sa = f"shopassist-dev-analyst@{gcp_project()}.iam.gserviceaccount.com"
-        say(f"\nGoogle Cloud : clé téléchargeable pour le compte de service shopassist-dev-analyst")
+        sa = f"shopassist-analyst@{gcp_project()}.iam.gserviceaccount.com"
+        say(f"\nGoogle Cloud : clé téléchargeable pour le compte de service shopassist-analyst")
         import tempfile
         keyfile = Path(tempfile.mkdtemp()) / "cle.json"
         r = run("gcloud", "iam", "service-accounts", "keys", "create", str(keyfile), f"--iam-account={sa}",
