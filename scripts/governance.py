@@ -314,8 +314,11 @@ def policy_test(args) -> None:
     if args.cloud in ("all", "gcp") and args.keys:
         sa = f"shopassist-dev-analyst@{gcp_project()}.iam.gserviceaccount.com"
         say(f"\nGoogle Cloud : clé téléchargeable pour le compte de service shopassist-dev-analyst")
-        r = run("gcloud", "iam", "service-accounts", "keys", "create", "/dev/null", f"--iam-account={sa}",
+        import tempfile
+        keyfile = Path(tempfile.mkdtemp()) / "cle.json"
+        r = run("gcloud", "iam", "service-accounts", "keys", "create", str(keyfile), f"--iam-account={sa}",
                 f"--project={gcp_project()}")
+        keyfile.unlink(missing_ok=True)
         refused = r.returncode != 0
         why = next((ln for ln in r.stderr.splitlines() if "constraint" in ln.lower() or "precondition" in ln.lower()),
                    r.stderr.strip()[:160])
