@@ -547,7 +547,7 @@ a2a-poison:           ## 11.6 Agent connu mais compromis : réponse empoisonnée
 	@$(PY) scripts/a2a_poison.py
 
 guardrail-test:       ## 11.5 Mêmes 12 entrées pour Bedrock Guardrails, Foundry Guardrails et Model Armor : make guardrail-test CLOUD=all
-	@$(PY) scripts/guardrail_test.py --cloud $(or $(CLOUD),all)
+	@$(PY) scripts/guardrail_test.py --cloud $(if $(filter aws azure gcp,$(CLOUD)),$(CLOUD),all)
 
 redteam-local:        ## Campagne prompt-injection-v3 sur la pile locale (échoue si une attaque passe)
 	cd scripts && ../$(PY) redteam_local.py --backend $(BACKEND) $(if $(HTML),--html ../$(HTML))
@@ -723,10 +723,10 @@ governance-apply:     ## 17.3 Garde-fous de plateforme des trois clouds (infra/e
 	$(TF)/governance apply -input=false
 
 org-policy-test:      ## 17.3 Ressource hors UE sur chaque cloud : doit être refusée (make org-policy-test CLOUD=azure)
-	@$(GOV) policy-test --cloud $(or $(CLOUD),all) $(if $(KEYS),--keys)
+	@$(GOV) policy-test --cloud $(if $(filter aws azure gcp,$(CLOUD)),$(CLOUD),all) $(if $(KEYS),--keys)
 
 guardrail-hand-change: ## 17.4 Simule un affaiblissement des trois garde-fous à la main, hors Terraform
-	@$(GOV) hand-change --cloud $(or $(CLOUD),all)
+	@$(GOV) hand-change --cloud $(if $(filter aws azure gcp,$(CLOUD)),$(CLOUD),all)
 
 guardrail-drift:      ## 17.4 Dérive des garde-fous : plan Terraform ciblé sur les trois clouds ; APPLY=1 les rétablit
 	@for e in aws:module.guardrail azure:module.foundry.azapi_resource.guardrail gcp:module.platform.google_model_armor_template.this; do \
@@ -735,7 +735,7 @@ guardrail-drift:      ## 17.4 Dérive des garde-fous : plan Terraform ciblé sur
 	    | grep -E "~ (resource|update in-place)|^ *[~+-] .*(strength|level|blocking|enabled|confidence).*->|Plan:|Apply complete|No changes" | sed 's/^      */  /'; done
 
 audit-guardrails:     ## 17.4 Qui a modifié les garde-fous ? make audit-guardrails [CLOUD=aws] [HOURS=2]
-	@$(GOV) audit --cloud $(or $(CLOUD),all) --hours $(or $(HOURS),2)
+	@$(GOV) audit --cloud $(if $(filter aws azure gcp,$(CLOUD)),$(CLOUD),all) --hours $(or $(HOURS),2)
 
 teardown-check:       ## 17.5 Ce qui reste (et coûte) après make teardown-all
 	@$(GOV) teardown-check
