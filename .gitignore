@@ -32,3 +32,8 @@ infra/modules/aws/*/.build/
 # Environnements azd (identifiants d'abonnement, sorties) : jamais versionnés
 .azure/
 observability/local/alertes/
+# Rapports générés à chaque exécution (seuls les rapports de référence sont versionnés)
+evals/reports/*.json
+!evals/reports/eval-local.json
+!evals/reports/scenarios-local.json
+security/reports/
